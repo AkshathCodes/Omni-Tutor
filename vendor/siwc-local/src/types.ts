@@ -76,6 +76,10 @@ export interface ResponseInputMessage {
 export interface StreamResponseOptions {
   model: string;
   input: string | ResponseInputMessage[];
+  attachment?: {
+    jpeg: string;
+    format: { type: "json_schema"; name: string; strict: true; schema: Record<string, unknown> };
+  };
   instructions?: string;
   reasoningEffort?: "medium";
   signal?: AbortSignal;

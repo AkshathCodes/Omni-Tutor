@@ -49,9 +49,9 @@ app.whenReady().then(async () => {
   const initial = await evalIn(workspace, 'window.tutor.state()');
   const notch = await until(() => windowWith('#notch'));
   assert.equal(initial.notchOpen, false);
-  assert.equal(notch.getBounds().height, 46);
+  assert.ok(Math.abs(notch.getBounds().width - 88) <= 2);
   assert.equal(initial.settings.provider, 'demo');
-  assert.equal(initial.shortcutAvailable, true);
+  await until(() => evalIn(workspace, 'window.tutor.state().then(x => x.shortcutAvailable)'));
   assert.equal(initial.capture, null);
   assert.equal(initial.settings.remember, false);
   assert.equal(await evalIn(workspace, 'typeof require'), 'undefined');
@@ -104,23 +104,22 @@ app.whenReady().then(async () => {
       ['-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait("^+ ")'],
       { windowsHide: true });
     const panel = await until(() => windowWith('#notch'), 9000);
-    await until(() => evalIn(panel, 'window.tutor.state().then(x => x.hasTarget && x.notchOpen)'));
+    await until(() => evalIn(panel, 'window.tutor.state().then(x => x.hasTarget && x.notchOpen && x.status === "ready" && x.capture)'), 22000);
     await until(() => {
       const overlay = windowWith('overlay.html');
       return overlay?.isVisible() && overlay;
     });
-    await snap(panel, 'dashboard');
-    await evalIn(panel, 'document.querySelector("#notch-start").click()');
-    await evalIn(panel, 'document.querySelector("#screen-button").click(); document.querySelector("#capture-window").click()');
+    await snap(panel, 'notch-capture');
     const frame = await until(() => evalIn(panel, 'window.tutor.state().then(x => x.capture)'), 22000);
     assert.match(frame.name, /Omni Tutor QA lesson/i);
-    assert.match(frame.image, /^data:image\/jpeg;base64,/);
+    assert.equal(frame.image, undefined);
+    assert.match(await evalIn(panel, 'window.tutor.preview(' + JSON.stringify(frame.id) + ')'), /^data:image\/jpeg;base64,/);
     assert.ok(frame.size.width > 300 && frame.size.height > 200);
     assert.ok(!JSON.stringify(await fs.readFile(file, 'utf8')).includes(frame.id));
     await snap(workspace, 'capture');
     await evalIn(panel, 'document.querySelector("#notch-toggle").click()');
     await until(() => evalIn(panel, 'window.tutor.state().then(x => !x.notchOpen)'));
-    assert.equal(panel.getBounds().height, 46);
+    assert.ok(Math.abs(panel.getBounds().width - 88) <= 2);
     assert.equal((await evalIn(workspace, 'window.tutor.state()')).capture, null);
     console.log('PASS actual global shortcut, click-through overlay, one-window capture, and dismissal cleanup');
   } finally {

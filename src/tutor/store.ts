@@ -6,7 +6,7 @@ export type Data = { settings: Settings; recent: Session[]; current?: Session };
 type HistoryCipher = { encrypt(value: string): string; decrypt(value: string): string };
 
 export function cleanSettings(input: unknown, previous = defaultSettings): Settings {
-  const { theme, provider, mode, model, remember, speak, reducedMotion, fastModel, chatgptModel, cloudConsent, notchAccent } = object(input);
+  const { theme, provider, mode, model, remember, speak, reducedMotion, fastModel, chatgptModel, cloudConsent } = object(input);
   return {
     theme: theme === "light" || theme === "dark" || theme === "system" ? theme : previous.theme,
     provider: provider === "demo" || provider === "ollama" ? provider : previous.provider,
@@ -14,8 +14,6 @@ export function cleanSettings(input: unknown, previous = defaultSettings): Setti
     model: isModel(model) ? model : previous.model,
     fastModel: isModel(fastModel) ? fastModel : previous.fastModel,
     chatgptModel: isModel(chatgptModel) ? chatgptModel : previous.chatgptModel,
-    notchAccent: notchAccent === "iris" || notchAccent === "mint" || notchAccent === "amber"
-      ? notchAccent : previous.notchAccent,
     cloudConsent: typeof cloudConsent === "boolean" ? cloudConsent : previous.cloudConsent,
     speak: typeof speak === "boolean" ? speak : previous.speak,
     remember: typeof remember === "boolean" ? remember : previous.remember,

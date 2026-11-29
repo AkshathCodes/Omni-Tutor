@@ -46,3 +46,32 @@ test('plan limits return a safe error without invoking a fallback provider or re
     error => error.code === 'subscription_sharing_usage_limit_exceeded' && !error.message.includes('synthetic screen text'));
   assert.equal(fetch.mock.callCount(), 1);
 });
+
+test('a screen turn sends one inline image and requests structured output through plan OAuth', async t => {
+  const jpeg = 'data:image/jpeg;base64,/9j/2Q==';
+  const format = { type: 'json_schema', name: 'screen_tutoring', strict: true, schema: { type: 'object' } };
+  const resultText = '{"answer":"Look at the top arrow.","mark":null}';
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(String(url), 'https://api.openai.com/v1/responses');
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer synthetic-token');
+    const request = JSON.parse(init.body);
+    assert.equal(request.store, false);
+    assert.equal(request.stream, true);
+    assert.deepEqual(request.text, { format });
+    assert.deepEqual(request.input, [{ role: 'user', content: [
+      { type: 'input_text', text: 'Which component uses sine?' },
+      { type: 'input_image', image_url: jpeg, detail: 'high' },
+    ] }]);
+    return sse([{ type: 'response.output_text.delta', delta: resultText },
+      { type: 'response.completed', response: { status: 'completed' } }]);
+  });
+  const result = await streamResponse('synthetic-token', {
+    ...options, attachment: { jpeg, format },
+  }, new AbortController().signal);
+  assert.equal(result.text, resultText);
+  assert.equal(fetch.mock.callCount(), 1);
+  await assert.rejects(streamResponse('synthetic-token', {
+    ...options, attachment: { jpeg: 'https://example.invalid/private.png', format },
+  }, new AbortController().signal), { code: 'invalid_request' });
+  assert.equal(fetch.mock.callCount(), 1);
+});

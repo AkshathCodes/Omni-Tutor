@@ -1,18 +1,17 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, safeStorage, screen, session, Tray } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, screen, session, Tray } from "electron";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { effectiveProvider, makeCloudQuestion, object, sameBounds, validateAnnotation, type Mark } from "./contracts";
-import { DesktopOverlay, lockWindow, secureWindowOptions, views } from "./desktop";
+import { effectiveProvider, makeCloudQuestion, object, sameBounds, screenCommand, validateAnnotation, type Mark } from "./contracts";
+import { DesktopOverlay, lockWindow, sameMarkPixels, secureWindowOptions, views } from "./desktop";
 import { listModels, sampleFrame, streamDemo, streamOllama } from "./providers";
 import { cleanSettings, loadData, saveData, type Session } from "./store";
 import { notchBounds } from "./notch";
 import { ChatGPTConnection } from "./chatgpt";
-import { getTarget, takeCapture, speak, transcribe, type Capture, type ScreenTarget } from "./windows";
+import { findWhisper, getTarget, takeCapture, speak, transcribe, watchHotkey, type Capture, type ScreenTarget, type WindowIdentity } from "./windows";
 
 const name = "Omni Tutor";
-const shortcut = "Control+Shift+Space";
 app.setName(name);
 const defaultProfile = path.join(app.getPath("appData"), name);
 const localAppData = process.env.LOCALAPPDATA;
@@ -53,6 +52,7 @@ if (handleInstaller()) {
 
 function start(): void {
   const filename = path.join(app.getPath("userData"), "tutor.json");
+  const whisper = findWhisper(path.join(app.getPath("userData"), "voice"));
   const historyCipher = {
     decrypt: (value: string) => safeStorage.decryptString(Buffer.from(value, "base64")),
     encrypt: (value: string) => safeStorage.encryptString(value).toString("base64"),
@@ -70,6 +70,8 @@ function start(): void {
   let notchOpen = false;
   let notchDisplay: number | undefined;
   let shortcutAvailable = false;
+  let hotkeyTurn: { owner: number; held: boolean } | undefined;
+  let hotkeyTimeout: NodeJS.Timeout | undefined;
   let target: ScreenTarget | null = null;
   let capture: Capture | null = null;
   let attachmentAvailable = false;
@@ -96,10 +98,11 @@ function start(): void {
     chatgpt: { status: chatgpt.state.status, sharing: chatgpt.state.sharing },
     chatgptModels: chatgpt.models, messages: current.messages, currentId: current.id, draft, status, error,
     microphone, mark, shortcutAvailable, hasTarget: !!target, notchOpen, panelOpening,
+    hotkeyOwner: hotkeyTurn?.owner, hotkeyHeld: hotkeyTurn?.held,
+    whisperAvailable: !!whisper,
     recent: recent.map(item => ({ id: item.id, created: item.created, title:
       item.messages.find(message => message.role === "user")?.content.slice(0, 90) ?? "Study session" })),
-    capture: capture ? { id: capture.id, name: capture.name, size: capture.size, attached: attachmentAvailable,
-      image: "data:image/jpeg;base64," + capture.jpeg } : null,
+    capture: capture ? { id: capture.id, name: capture.name, size: capture.size, attached: attachmentAvailable } : null,
     displays: screen.getAllDisplays().map(item => ({ id: item.id, label: item.label || "Display" })),
   });
   const notify = () => broadcast("tutor:state", snapshot());
@@ -112,6 +115,7 @@ function start(): void {
     }
   }
   function stop(): void {
+    if (hotkeyTurn) clear();
     generation?.abort();
     speechRecognition?.controller.abort();
     if (status === "listening") status = "ready";
@@ -121,6 +125,14 @@ function start(): void {
   }
   function clear(): void {
     capturing?.abort();
+    if (hotkeyTurn) {
+      clearTimeout(hotkeyTimeout);
+      if (microphone === hotkeyTurn.owner) microphone = null;
+      if (speechRecognition?.owner === hotkeyTurn.owner) speechRecognition.controller.abort();
+      if (status === "listening") status = "ready";
+      if (hotkeyTurn.held && notchOpen && floating && !floating.isDestroyed()) floating.setFocusable(true);
+      hotkeyTurn = undefined;
+    }
     clearTimeout(captureExpiry);
     capture = null;
     attachmentAvailable = false;
@@ -144,7 +156,7 @@ function start(): void {
     lockWindow(window);
     window.removeMenu();
     window.once("ready-to-show", () => {
-      if (isNotch && !notchOpen) window.showInactive();
+      if (isNotch && (!notchOpen || hotkeyTurn)) window.showInactive();
       else window.show();
     });
     const stopOwnedAudio = () => {
@@ -176,7 +188,10 @@ function start(): void {
     if (!floating || floating.isDestroyed()) return;
     const display = screen.getAllDisplays().find(item => item.id === notchDisplay) ?? screen.getPrimaryDisplay();
     notchDisplay = display.id;
-    floating.setBounds(notchBounds(display.workArea, notchOpen));
+    const bounds = notchBounds(display.workArea, notchOpen);
+    floating.setBounds(bounds);
+    // Windows can enforce a taller outer frame. Shape the clickable area to the compact bounds.
+    floating.setShape(notchOpen ? [] : [{ x: 0, y: 0, width: bounds.width, height: bounds.height }]);
   }
 
   function ensureNotch(): BrowserWindow {
@@ -240,6 +255,69 @@ function start(): void {
     notify();
   }
 
+  function releaseHotkey(): void {
+    if (!hotkeyTurn?.held) return;
+    clearTimeout(hotkeyTimeout);
+    hotkeyTurn.held = false;
+    notchOpen = true;
+    positionNotch();
+    floating?.setFocusable(true);
+    notify();
+  }
+
+  function rememberCapture(frame: Capture): void {
+    capture = frame;
+    attachmentAvailable = true;
+    captureExpiry = setTimeout(() => { clear(); notify(); }, 120_000);
+  }
+
+  async function drawHotkeyMark(frame: Capture, candidate: Mark, signal: AbortSignal, local = false): Promise<void> {
+    if (!frame.bounds || frame.source.kind !== "window") return;
+    const check = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+    const fresh = await takeCapture(frame.source, check, { foreground: true }).catch(() => null);
+    if (!fresh?.bounds || !sameBounds(fresh.bounds, frame.bounds) ||
+        !(local ? sameMarkPixels(frame, fresh, candidate) : fresh.fingerprint === frame.fingerprint)) return;
+    const verified = validateAnnotation({ ...candidate, frameId: fresh.id }, fresh);
+    if (!verified) return;
+    await overlay.mark(fresh.bounds, verified, settings.reducedMotion,
+      () => !check.aborted && capture === frame).catch(() => {});
+  }
+
+  async function startHotkey(foreground: WindowIdentity): Promise<void> {
+    if (quitting || panelOpening || cloudReviewOpen || capturing || generation ||
+        speechRecognition || microphone !== null) return;
+    clear();
+    target = null;
+    error = "";
+    notchDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id;
+    const window = ensureNotch();
+    hotkeyTurn = { owner: window.webContents.id, held: true };
+    notchOpen = false;
+    positionNotch();
+    window.setFocusable(false);
+    window.showInactive();
+    overlay.startCursor(() => notchOpen || !!hotkeyTurn?.held, () => status, () => settings.reducedMotion);
+    microphone = hotkeyTurn.owner;
+    status = "listening";
+    hotkeyTimeout = setTimeout(releaseHotkey, 29_000);
+    const controller = new AbortController();
+    capturing = controller;
+    notify();
+    try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(16000)]);
+      if (foreground.owner === process.pid) throw Error("Hold the shortcut while the study window is active.");
+      target = { kind: "window", target: foreground };
+      const frame = await takeCapture(target, signal);
+      if (!controller.signal.aborted) rememberCapture(frame);
+    } catch {
+      if (!controller.signal.aborted) error = "Omni Tutor could not capture the active window. Open your study window and hold the shortcut again.";
+    } finally {
+      capturing = undefined;
+      if (microphone === null && !speechRecognition) status = "ready";
+      notify();
+    }
+  }
+
   function handle(channel: string, action: (event: Electron.IpcMainInvokeEvent, ...args: unknown[]) => unknown): void {
     ipcMain.handle("tutor:" + channel, (event, ...args: unknown[]) => {
       if (!windows().some(window => window.webContents === event.sender) ||
@@ -258,7 +336,14 @@ function start(): void {
     permission === "media" && allowAudio(contents) && "mediaType" in details && details.mediaType === "audio");
 
   handle("state", event => ({ ...snapshot(), client: event.sender.id }));
+  handle("preview", (_event, id) => capture && capture.id === id ? "data:image/jpeg;base64," + capture.jpeg : null);
   handle("models", async () => listModels().catch(() => []));
+  function selectAvailableModel(): void {
+    if (chatgpt.models.length && !chatgpt.models.some(model => model.slug === settings.chatgptModel)) {
+      settings = { ...settings, chatgptModel: chatgpt.models[0].slug };
+      persist();
+    }
+  }
   handle("account", async (_event, action) => {
     if (action !== "connect" && action !== "disconnect" && action !== "cancel" &&
         action !== "usage" && action !== "models") return "";
@@ -269,10 +354,7 @@ function start(): void {
         await chatgpt.action("models");
       }
       if (action === "models" || action === "connect") {
-        if (chatgpt.models.length && !chatgpt.models.some(model => model.slug === settings.chatgptModel)) {
-          settings = { ...settings, chatgptModel: chatgpt.models[0].slug };
-          persist();
-        }
+        selectAvailableModel();
         if (chatgpt.state.status === "connected" && chatgpt.state.sharing && !chatgpt.models.length) {
           return "No eligible reasoning model was listed for this ChatGPT account.";
         }
@@ -332,9 +414,7 @@ function start(): void {
     try {
       const result = await takeCapture(source, AbortSignal.any([controller.signal, AbortSignal.timeout(16000)]));
       if (!controller.signal.aborted) {
-        capture = result;
-        attachmentAvailable = true;
-        captureExpiry = setTimeout(() => { clear(); notify(); }, 120_000);
+        rememberCapture(result);
       }
     } catch (err) {
       if (!controller.signal.aborted) error = err instanceof Error && !("cmd" in err)
@@ -381,7 +461,7 @@ function start(): void {
   handle("microphone", (event, enabled) => {
     if (enabled === false && microphone === event.sender.id) {
       microphone = null;
-      if (status === "listening") status = "ready";
+      if (status === "listening") status = capturing ? "capturing" : "ready";
       notify();
       return true;
     }
@@ -393,11 +473,11 @@ function start(): void {
     return true;
   });
   handle("transcribe", async (event, input) => {
-    if (microphone !== event.sender.id) return "";
+    if (microphone !== event.sender.id || hotkeyTurn?.held) return "";
     microphone = null;
     if (!(input instanceof ArrayBuffer) || input.byteLength < 1600 ||
         input.byteLength > 32_000 * 31 || input.byteLength % 2) {
-      status = "ready";
+      status = capturing ? "capturing" : "ready";
       error = "Record a spoken question before transcribing.";
       notify();
       return "";
@@ -407,7 +487,7 @@ function start(): void {
     status = "transcribing";
     notify();
     try {
-      const text = await transcribe(input, controller.signal);
+      const text = await transcribe(input, controller.signal, whisper);
       if (!text) error = "No speech detected. Try again or type your question.";
       return text.slice(0, 4000);
     } catch {
@@ -415,7 +495,7 @@ function start(): void {
       return "";
     } finally {
       speechRecognition = undefined;
-      status = "ready";
+      status = capturing ? "capturing" : "ready";
       notify();
     }
   });
@@ -444,25 +524,67 @@ function start(): void {
   handle("ask", async (event, input) => {
     if (typeof input !== "string" || input.length > 4000 || !input.trim() ||
         cloudReviewOpen || generation || capturing || speechRecognition || microphone !== null) return false;
-    const provider = effectiveProvider(settings);
+    const hotkey = hotkeyTurn;
+    if (hotkey && hotkey.owner !== event.sender.id) return false;
+    const provider = effectiveProvider(settings, !!hotkey);
     const turnSettings = settings;
+    const screenFrame = hotkey && attachmentAvailable ? capture : null;
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const command = screenFrame && screenCommand(input);
+    if (screenFrame && command && screenFrame.source.kind === "window" && owner?.isVisible()) {
+      const local = new AbortController();
+      generation = local;
+      status = "capturing";
+      error = "";
+      if (owner.isFocused()) owner.blur();
+      notify();
+      try {
+        const checked = await takeCapture(screenFrame.source,
+          AbortSignal.any([local.signal, AbortSignal.timeout(5000)]), { label: command.label }).catch(() => null);
+        if (local.signal.aborted || capture !== screenFrame || hotkey !== hotkeyTurn) return false;
+        const candidate = checked?.labelBounds
+          ? validateAnnotation({ ...command, ...checked.labelBounds, frameId: screenFrame.id, confidence: 1 },
+            screenFrame, screenFrame.capturedAt) : null;
+        if (candidate && checked && sameMarkPixels(screenFrame, checked, candidate)) {
+          mark = candidate;
+          attachmentAvailable = false;
+          const answer = "Marked " + command.label + ".";
+          current.messages = [...current.messages, { role: "user" as const, content: input.trim() },
+            { role: "assistant" as const, content: answer }].slice(-60);
+          notify();
+          await drawHotkeyMark(screenFrame, candidate, local.signal, true);
+          if (settings.speak && !local.signal.aborted) await speak(answer, local.signal).catch(() => {});
+          hotkeyTurn = undefined;
+          persist();
+          return true;
+        }
+      } finally {
+        generation = undefined;
+        status = "ready";
+        notify();
+      }
+    }
     let cloudQuestion;
     if (provider === "chatgpt") {
-      if (chatgpt.state.status !== "connected" || !chatgpt.state.sharing) {
-        error = "Connect your ChatGPT account in Settings to use Deep learning.";
+      if (hotkey && !screenFrame) {
+        error = "Hold the shortcut again to capture your study window.";
+      } else if (chatgpt.state.status !== "connected" || !chatgpt.state.sharing || !turnSettings.cloudConsent) {
+        error = (command ? "Could not match that label to this screenshot. " : "") +
+          "Connect your ChatGPT account and enable plan usage in Settings.";
       } else if (!chatgpt.models.some(model => model.slug === turnSettings.chatgptModel)) {
         error = "Refresh the ChatGPT reasoning model list in Settings.";
       } else error = "";
       if (error) { notify(); return false; }
-      const owner = BrowserWindow.fromWebContents(event.sender);
       if (!owner?.isVisible()) return false;
       cloudReviewOpen = true;
       try {
         const confirmation = await dialog.showMessageBox(owner, {
           type: "question",
           title: "Omni Tutor",
-          message: "Send this question to ChatGPT?",
-          detail: "Only the text below goes to OpenAI. Remove private details before sending.\n\n" + input.trim(),
+          message: screenFrame ? "Send this screenshot and question to ChatGPT?" : "Send this question to ChatGPT?",
+          detail: (screenFrame
+            ? "The screenshot shown in Omni Tutor and the text below go to OpenAI for this turn. Audio stays on this device."
+            : "Only the text below goes to OpenAI. Remove private details before sending.") + "\n\n" + input.trim(),
           buttons: ["Go back", "Send to ChatGPT"],
           defaultId: 0,
           cancelId: 0,
@@ -473,16 +595,19 @@ function start(): void {
         cloudReviewOpen = false;
       }
       if (!cloudQuestion || settings !== turnSettings || owner.isDestroyed() || !owner.isVisible() ||
+          hotkey !== hotkeyTurn || (screenFrame && (capture !== screenFrame || !attachmentAvailable ||
+            Date.now() - screenFrame.capturedAt >= 120_000)) ||
           !chatgpt.state.sharing || chatgpt.state.status !== "connected" ||
           !chatgpt.models.some(model => model.slug === turnSettings.chatgptModel) ||
           generation || capturing || speechRecognition || microphone !== null) return false;
+      if (screenFrame && owner.isFocused()) owner.blur();
     }
     const controller = new AbortController();
     generation = controller;
     const signal = controller.signal;
     const timeout = setTimeout(() => controller.abort("timeout"), 150_000);
-    const frame = provider !== "chatgpt" && attachmentAvailable && capture &&
-      Date.now() - capture.capturedAt < 120_000 ? capture : null;
+    const frame = screenFrame ?? (provider !== "chatgpt" && attachmentAvailable && capture &&
+      Date.now() - capture.capturedAt < 120_000 ? capture : null);
     if (frame) attachmentAvailable = false;
     const question = input.trim();
     const frameForMarks = frame ?? (provider === "demo" ? { ...sampleFrame, capturedAt: Date.now() } : null);
@@ -538,8 +663,12 @@ function start(): void {
     try {
       if (provider === "demo") await streamDemo(turn);
       else if (provider === "chatgpt" && cloudQuestion) {
-        await chatgpt.stream({ model: turnSettings.chatgptModel, question: cloudQuestion, signal, emit });
-      } else {
+        await chatgpt.stream({ model: turnSettings.chatgptModel, question: cloudQuestion, signal, emit,
+          ...(screenFrame ? { screen: { jpeg: screenFrame.jpeg, propose: value => {
+            proposals.current = validateAnnotation({ ...object(value), frameId: screenFrame.id },
+              screenFrame, screenFrame.capturedAt);
+          } } } : {}) });
+      } else if (provider === "ollama") {
         await streamOllama(turn);
         if (!draft.trim() && proposals.current) await streamOllama({ ...turn, mark: undefined });
       }
@@ -548,6 +677,11 @@ function start(): void {
       if (candidate && provider === "ollama" && frame && capture === frame && validateAnnotation(candidate, frame)) {
         mark = candidate;
         notify();
+      }
+      if (candidate && screenFrame && capture === screenFrame && !signal.aborted) {
+        mark = candidate;
+        notify();
+        await drawHotkeyMark(screenFrame, candidate, signal);
       }
       queueSpeech(voiceBuffer);
       await speech;
@@ -560,6 +694,7 @@ function start(): void {
       draft = "";
       status = "ready";
       generation = undefined;
+      if (hotkeyTurn === hotkey) hotkeyTurn = undefined;
       persist();
       notify();
     }
@@ -575,7 +710,11 @@ function start(): void {
     { label: "Quit Omni Tutor", click: () => app.quit() },
   ]));
   tray.on("double-click", openWorkspace);
-  shortcutAvailable = globalShortcut.register(shortcut, () => void openFloating());
+  const stopHotkey = watchHotkey({
+    availability: available => { shortcutAvailable = available; notify(); },
+    down: foreground => void startHotkey(foreground),
+    up: releaseHotkey,
+  });
   const rebuildOverlay = () => {
     clear();
     overlay.reset();
@@ -595,9 +734,15 @@ function start(): void {
     stop();
     overlay.reset();
     tray.destroy();
-    globalShortcut.unregisterAll();
+    stopHotkey();
   });
   openWorkspace();
   ensureNotch();
-  void chatgpt.hydrate().catch(() => {});
+  void chatgpt.hydrate().then(async () => {
+    if (settings.cloudConsent && chatgpt.state.status === "connected" && chatgpt.state.sharing) {
+      await chatgpt.action("models");
+      selectAvailableModel();
+      notify();
+    }
+  }).catch(() => {});
 }

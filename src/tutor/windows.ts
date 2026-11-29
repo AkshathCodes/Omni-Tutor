@@ -1,12 +1,95 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { screen } from "electron";
 import { sameBounds, type Bounds, type Frame } from "./contracts";
 import { pcmToWav } from "../services/transcription/wav";
 
 const powershell = path.join(process.env.SystemRoot ?? "C:\\Windows",
   "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+const holdShortcut = String.raw`
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @"
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+public static class TutorHotkey {
+  [StructLayout(LayoutKind.Sequential)]
+  private struct Message {
+    public IntPtr Window;
+    public uint Id;
+    public UIntPtr WParam;
+    public IntPtr LParam;
+    public uint Time;
+    public int X, Y;
+    public uint Private;
+  }
+  [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint key);
+  [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+  [DllImport("user32.dll")] private static extern bool PeekMessage(out Message msg, IntPtr hwnd, uint min, uint max, uint remove);
+  [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+  [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+  public static void Watch(int parentId) {
+    using (var parent = Process.GetProcessById(parentId)) {
+      const uint WM_HOTKEY = 0x0312;
+      const uint Space = 0x20;
+      const uint ControlShiftNoRepeat = 0x4006;
+      if (!RegisterHotKey(IntPtr.Zero, 1, ControlShiftNoRepeat, Space)) return;
+      try {
+        Console.WriteLine("ready");
+        bool held = false;
+        while (!parent.HasExited) {
+          Message msg;
+          if (PeekMessage(out msg, IntPtr.Zero, WM_HOTKEY, WM_HOTKEY, 1) && !held) {
+            held = true;
+            IntPtr window = GetForegroundWindow();
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner != 0) Console.WriteLine("down " + window.ToInt64() + " " + owner);
+          }
+          if (held && (GetAsyncKeyState(0x20) >= 0 || GetAsyncKeyState(0x10) >= 0 ||
+                       GetAsyncKeyState(0x11) >= 0)) {
+            held = false;
+            Console.WriteLine("up");
+          }
+          Thread.Sleep(held ? 15 : 25);
+        }
+      } finally { UnregisterHotKey(IntPtr.Zero, 1); }
+    }
+  }
+}
+"@
+[TutorHotkey]::Watch([int][Console]::ReadLine())
+`;
+
+export function watchHotkey(callbacks: {
+  availability: (available: boolean) => void; down: (target: WindowIdentity) => void; up: () => void;
+}): () => void {
+  if (process.platform !== "win32") return () => {};
+  const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand",
+    Buffer.from(holdShortcut, "utf16le").toString("base64")],
+    { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  child.stdin.on("error", () => {});
+  child.stdin.end(String(process.pid) + "\n");
+  const lines = createInterface({ input: child.stdout });
+  const reset = () => { callbacks.up(); callbacks.availability(false); };
+  child.once("error", reset);
+  child.once("exit", reset);
+  lines.on("line", line => {
+    if (line === "ready") callbacks.availability(true);
+    else if (line === "up") callbacks.up();
+    else {
+      const match = /^down (\d+) (\d+)$/.exec(line);
+      if (match) callbacks.down({ handle: match[1], owner: Number(match[2]) });
+    }
+  });
+  return () => { lines.close(); child.kill(); };
+}
+
 const windowApi = String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -55,12 +138,19 @@ Add-Type -AssemblyName System.Drawing
 $request = [Console]::ReadLine() | ConvertFrom-Json
 $rect = $request.bounds
 $name = 'Display'
+$labelBounds = $null
+function Test-SameTarget($before, $after) {
+  return $after -and $after.owner -eq $before.owner -and
+    $after.physical.x -eq $before.physical.x -and $after.physical.y -eq $before.physical.y -and
+    $after.physical.width -eq $before.physical.width -and $after.physical.height -eq $before.physical.height
+}
 if ($request.kind -eq 'window') {
   $hwnd = [IntPtr]([long]$request.handle)
   $target = Get-Target $hwnd
   $affinity = [uint32]0
   if (!$target -or $target.owner -ne $request.owner -or
       ([TutorWindow]::GetWindowDisplayAffinity($hwnd, [ref]$affinity) -and $affinity)) { throw 'Unavailable window' }
+  if ($request.foreground -and [TutorWindow]::GetForegroundWindow() -ne $hwnd) { throw 'Window is not foreground' }
   $real = [TutorWindow+Rect]::new()
   if (![TutorWindow]::GetWindowRect($hwnd, [ref]$real)) { throw 'Missing window rectangle' }
   $rect = @{ x = $real.Left; y = $real.Top; width = ($real.Right - $real.Left); height = ($real.Bottom - $real.Top) }
@@ -78,11 +168,34 @@ try {
     $dc = $graphics.GetHdc()
     try { if (![TutorWindow]::PrintWindow($hwnd, $dc, 0)) { throw 'Capture unavailable' } }
     finally { $graphics.ReleaseHdc($dc) }
-    $latest = Get-Target $hwnd
-    if (!$latest -or $latest.owner -ne $target.owner -or
-        $latest.physical.x -ne $target.physical.x -or $latest.physical.y -ne $target.physical.y -or
-        $latest.physical.width -ne $target.physical.width -or $latest.physical.height -ne $target.physical.height) { throw 'Window changed' }
+    if (!(Test-SameTarget $target (Get-Target $hwnd))) { throw 'Window changed' }
     $physical = $target.physical
+    if ($request.label) {
+      try {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        $root = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
+        $condition = [Windows.Automation.PropertyCondition]::new(
+          [Windows.Automation.AutomationElement]::NameProperty, $request.label,
+          [Windows.Automation.PropertyConditionFlags]::IgnoreCase)
+        $elements = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
+        if ($root.Current.ProcessId -eq $target.owner -and $elements.Count -eq 1 -and !$elements[0].Current.IsOffscreen) {
+          $bounds = $elements[0].Current.BoundingRectangle
+          if ($bounds.Width -gt 0 -and $bounds.Height -gt 0 -and
+              $bounds.Left -ge $physical.x -and $bounds.Top -ge $physical.y -and
+              $bounds.Right -le ($physical.x + $physical.width) -and
+              $bounds.Bottom -le ($physical.y + $physical.height)) {
+            $labelBounds = @{
+              x = ($bounds.Left - $physical.x) / $physical.width
+              y = ($bounds.Top - $physical.y) / $physical.height
+              width = $bounds.Width / $physical.width
+              height = $bounds.Height / $physical.height
+            }
+          }
+        }
+      } catch {
+        # Some apps do not expose a readable accessibility tree.
+      }
+    }
   } else {
     $graphics.CopyFromScreen($rect.x, $rect.y, 0, 0, $bitmap.Size, [Drawing.CopyPixelOperation]::SourceCopy)
   }
@@ -105,9 +218,11 @@ try {
     }
     if ($colors.Count -lt 2) { throw 'Capture returned a blank image' }
     $result.Save($memory, [Drawing.Imaging.ImageFormat]::Jpeg)
+    if ($request.foreground -and [TutorWindow]::GetForegroundWindow() -ne $hwnd) { throw 'Window lost foreground' }
+    if (($request.foreground -or $request.label) -and !(Test-SameTarget $target (Get-Target $hwnd))) { throw 'Window changed' }
     [pscustomobject]@{
       name = $name; physical = $physical; width = $result.Width; height = $result.Height
-      jpeg = [Convert]::ToBase64String($memory.ToArray())
+      jpeg = [Convert]::ToBase64String($memory.ToArray()); labelBounds = $labelBounds
     } | ConvertTo-Json -Compress
   } finally { $result.Dispose() }
 } finally { $graphics.Dispose(); $bitmap.Dispose(); $memory.Dispose() }
@@ -148,8 +263,9 @@ function runScript(script: string, input: string, signal: AbortSignal, timeout: 
   });
 }
 
-type WindowTarget = { handle: string; owner: number; physical: Bounds };
-export type ScreenTarget = { kind: "window"; target: WindowTarget } |
+export type WindowIdentity = { handle: string; owner: number };
+type WindowTarget = WindowIdentity & { physical: Bounds };
+export type ScreenTarget = { kind: "window"; target: WindowIdentity } |
   { kind: "display"; target: number };
 export type Capture = Frame & {
   source: ScreenTarget;
@@ -157,6 +273,7 @@ export type Capture = Frame & {
   jpeg: string;
   fingerprint: string;
   bounds: Bounds | null;
+  labelBounds: Bounds | null;
 };
 
 export async function getTarget(
@@ -168,18 +285,21 @@ export async function getTarget(
   return found.owner === process.pid ? null : found;
 }
 
-export async function takeCapture(source: ScreenTarget, signal: AbortSignal): Promise<Capture> {
+export async function takeCapture(source: ScreenTarget, signal: AbortSignal,
+  options?: { foreground?: boolean; label?: string }): Promise<Capture> {
   const display = source.kind === "display" ? screen.getAllDisplays().find(item => item.id === source.target) : null;
   if (source.kind === "display" && !display) throw Error("That display is no longer available.");
   const selected = source.kind === "window"
-    ? { kind: "window", handle: source.target.handle, owner: source.target.owner }
+    ? { kind: "window", handle: source.target.handle, owner: source.target.owner, ...options }
     : { kind: "display", bounds: screen.dipToScreenRect(null, display!.bounds) };
 
   const reply = await runScript(screenshot, JSON.stringify(selected), signal, 10000).catch(error => {
     signal.throwIfAborted();
     throw Error("Windows could not capture that surface. Check that it is visible and unchanged.", { cause: error });
   });
-  const shot = JSON.parse(reply) as { name: string; width: number; height: number; physical: Bounds; jpeg: string };
+  const shot = JSON.parse(reply) as {
+    name: string; width: number; height: number; physical: Bounds; jpeg: string; labelBounds: Bounds | null;
+  };
   signal.throwIfAborted();
 
   let bounds = display?.bounds ?? null;
@@ -196,7 +316,7 @@ export async function takeCapture(source: ScreenTarget, signal: AbortSignal): Pr
   }
   return {
     id: randomUUID(), capturedAt: Date.now(), name: display?.label || shot.name || "Study window", source,
-    size: { width: shot.width, height: shot.height }, bounds,
+    size: { width: shot.width, height: shot.height }, bounds, labelBounds: shot.labelBounds,
     jpeg: shot.jpeg, fingerprint: createHash("sha256").update(shot.jpeg).digest("hex"),
   };
 }
@@ -205,7 +325,49 @@ export async function speak(text: string, signal: AbortSignal): Promise<void> {
   await runScript(speakScript, text, signal, 30_000);
 }
 
-export async function transcribe(pcm: ArrayBuffer, signal: AbortSignal): Promise<string> {
-  const encoded = pcmToWav(Buffer.from(pcm)).toString("base64");
-  return (await runScript(recognize, encoded, signal, 30_000)).replace(/\s+/g, " ");
+type WhisperFiles = { executable: string; model: string };
+
+export function findWhisper(directory: string): WhisperFiles | undefined {
+  if (process.platform !== "win32" || process.arch !== "x64") return;
+  const executable = path.join(directory, "whisper-1.8.3", "whisper-cli.exe");
+  const model = path.join(directory, "ggml-tiny.en-q5_1.bin");
+  if (existsSync(executable) && existsSync(model)) return { executable, model };
+}
+
+export function transcribeWhisper(wav: Buffer, signal: AbortSignal, files: WhisperFiles): Promise<string> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    // This CLI version treats stdin's "-" as an output path by default and disables its transcript callback.
+    // A placeholder restores the callback. With no output format requested, the CLI writes no file.
+    const child = execFile(files.executable, ["--model", files.model, "--file", "-", "--language", "en",
+      "--no-gpu", "--threads", "4", "--beam-size", "1", "--best-of", "1",
+      "--no-fallback", "--no-timestamps", "--no-prints", "--output-file", "unused"],
+    { cwd: path.dirname(files.executable), signal, timeout: 15_000, windowsHide: true, maxBuffer: 64_000 },
+    (error, stdout) => {
+      if (error) { reject(Error("Local Whisper transcription failed.")); return; }
+      const text = stdout.replace(/\[(?:BLANK_AUDIO|SILENCE)\]/gi, "").replace(/\s+/g, " ").trim();
+      resolve(text);
+    });
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(wav);
+  });
+}
+
+export async function transcribe(pcm: ArrayBuffer, signal: AbortSignal, whisper?: WhisperFiles): Promise<string> {
+  signal.throwIfAborted();
+  // Skip silence without starting either recognizer. Require three 20 ms frames above the noise floor.
+  const samples = new Int16Array(pcm);
+  let audible = 0;
+  for (let start = 0; start + 320 <= samples.length && audible < 3; start += 320) {
+    let energy = 0;
+    for (let i = start; i < start + 320; i++) energy += samples[i] ** 2;
+    if (energy >= 320 * 64 ** 2) audible++;
+  }
+  if (audible < 3) return "";
+  const wav = pcmToWav(Buffer.from(pcm));
+  if (whisper) {
+    try { return await transcribeWhisper(wav, signal, whisper); }
+    catch { signal.throwIfAborted(); }
+  }
+  return (await runScript(recognize, wav.toString("base64"), signal, 30_000)).replace(/\s+/g, " ");
 }

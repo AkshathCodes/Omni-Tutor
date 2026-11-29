@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld("tutor", Object.freeze({
   account: (action: string) => ipcRenderer.invoke("tutor:account", action),
   models: () => ipcRenderer.invoke("tutor:models"),
   capture: (input: unknown) => ipcRenderer.invoke("tutor:capture", input),
+  preview: (id: string) => ipcRenderer.invoke("tutor:preview", id),
   desktopMark: () => ipcRenderer.invoke("tutor:desktopMark"),
   clear: () => ipcRenderer.invoke("tutor:clear"),
   ask: (question: string) => ipcRenderer.invoke("tutor:ask", question),

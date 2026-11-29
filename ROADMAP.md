@@ -30,6 +30,9 @@
 - [x] Integrate the official ChatGPT DevKit for browser OAuth, protected storage, account
   controls, model discovery, and cancellable text/image streaming.
 - [x] Verify the ChatGPT transport and plan-limit behavior against synthetic responses.
+- [x] Verify optional local Whisper Tiny English transcription and Windows speech fallback.
+- [x] Capture the active window while the hotkey is held, transcribe on release, and route
+  the approved screenshot and question to ChatGPT for an optional desktop mark.
 - [ ] Verify live account consent, inference, renewal, capture support, and disconnect.
 - [ ] Implement Gemini Live and the optional Platform API, real-time transcription, voice
   selection, hands-free interaction, and provider-level usage and spending controls.
@@ -37,6 +40,7 @@
 ## Phase 4 · Visual tutoring
 
 - [x] Validate frame-bound marks and reject uncertain, stale, or out-of-range geometry.
+- [x] Add exact-label Windows accessibility pointing and an animated, click-through blue pointer.
 - [ ] Measure real-model pointing precision on lecture slides, code, and circuit diagrams.
 - [ ] Add calibrated OCR/UI Automation, region capture, a whiteboard, and math rendering.
 

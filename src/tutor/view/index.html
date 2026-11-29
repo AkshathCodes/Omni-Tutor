@@ -14,9 +14,8 @@
 <body>
 <a class="skip" href="#question">Skip to tutor</a>
 <div class="notch" id="notch" hidden>
-  <button type="button" id="notch-toggle" class="notch-trigger" aria-expanded="false" aria-controls="notch-dashboard">
-    <img src="badge.png" alt=""><span id="notch-label">Omni Tutor</span><span id="notch-indicator" class="notch-indicator" aria-hidden="true"></span>
-  </button>
+  <button type="button" id="notch-toggle" class="notch-trigger" aria-label="Open Omni Tutor dashboard"
+    aria-expanded="false" aria-controls="notch-dashboard"></button>
 </div>
 <div class="app" id="notch-dashboard">
   <aside id="sidebar" aria-label="Navigation">
@@ -118,6 +117,7 @@
           <label class="row"><span>Response depth <small>Start with a quick explanation or work through the reasoning.</small></span><select id="mode"><option value="deep">Deep learning</option><option value="fast">Fast</option></select></label>
           <div class="row"><label for="model">Ollama model for Deep learning <small id="model-status">Discover the models already installed on this device.</small></label><div class="display-row"><select id="model"></select><button type="button" id="refresh-models">Refresh</button></div></div>
           <label class="row"><span>Ollama model for Fast mode</span><select id="fastModel"></select></label>
+          <div class="row"><span>Voice input</span><span id="voice-engine"></span></div>
           <label class="row"><span>Speak responses <small>Uses the default installed Windows voice.</small></span><input type="checkbox" id="speak"></label>
         </div>
         <div class="settings-block">
@@ -128,15 +128,14 @@
           </div></div>
           <p id="account-feedback" class="notice" role="status" hidden></p>
           <div class="row"><label for="chatgptModel">Reasoning model from your plan</label><div class="display-row"><select id="chatgptModel"></select><button type="button" id="refresh-chatgpt">Refresh</button></div></div>
-          <label class="row"><span>Use my ChatGPT plan for Deep learning <small>Review each question before sending. Screenshots and earlier turns stay on this device. Uses your plan allowance or available credits.</small></span><input type="checkbox" id="cloudConsent"></label>
+          <label class="row"><span>Use my ChatGPT plan <small>Review each question and any hotkey screenshot before sending. Uses your plan allowance or available credits.</small></span><input type="checkbox" id="cloudConsent"></label>
         </div>
         <div class="settings-block">
           <h2>Appearance and privacy</h2>
           <label class="row"><span>Theme</span><select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Use system</option></select></label>
-          <label class="row"><span>Notch accent</span><select id="notchAccent"><option value="iris">Iris</option><option value="mint">Mint</option><option value="amber">Amber</option></select></label>
           <label class="row"><span>Reduce motion</span><input type="checkbox" id="reducedMotion"></label>
           <label class="row"><span>Save conversation history <small>Stores text locally. Turning it off removes saved history from disk.</small></span><input type="checkbox" id="remember"></label>
-          <div class="row"><span>Show companion</span><kbd id="settings-hotkey">Ctrl + Shift + Space</kbd></div>
+          <div class="row"><span>Capture active window and talk</span><kbd id="settings-hotkey">Hold Ctrl + Shift + Space</kbd></div>
         </div>
       </section>
     </div>

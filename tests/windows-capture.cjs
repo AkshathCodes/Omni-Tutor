@@ -33,6 +33,16 @@ $panel.Dock = [Windows.Forms.DockStyle]::Left
 $panel.Width = 210
 $panel.BackColor = [Drawing.Color]::Thistle
 $form.Controls.Add($panel)
+$button = [Windows.Forms.Button]::new()
+$button.Text = 'Run'
+$button.SetBounds(280, 120, 90, 40)
+$form.Controls.Add($button)
+foreach ($x in 280,430) {
+  $duplicate = [Windows.Forms.Button]::new()
+  $duplicate.Text = 'Duplicate'
+  $duplicate.SetBounds($x, 220, 90, 40)
+  $form.Controls.Add($duplicate)
+}
 $form.add_Shown({ [IO.File]::WriteAllText($env:OMNI_CAPTURE_READY,$form.Handle.ToInt64().ToString()) })
 [Windows.Forms.Application]::Run($form)
 `;
@@ -61,6 +71,16 @@ async function verify() {
     assert.equal(shot.size.height, target.physical.height);
     assert.equal(Buffer.from(shot.jpeg, 'base64').readUInt16BE(0), 0xffd8);
     assert.match(shot.fingerprint, /^[a-f0-9]{64}$/);
+    const labeled = await takeCapture({ kind: 'window', target }, AbortSignal.timeout(11500), { label: 'run' });
+    assert.deepEqual(labeled.bounds, shot.bounds);
+    assert.deepEqual(labeled.size, shot.size);
+    assert.ok(labeled.labelBounds.x > .3 && labeled.labelBounds.x < .65);
+    assert.ok(labeled.labelBounds.y > .2 && labeled.labelBounds.y < .55);
+    for (const label of ['Duplicate', 'Missing', 'Run*']) {
+      const unmatched = await takeCapture({ kind: 'window', target }, AbortSignal.timeout(11500), { label });
+      assert.equal(unmatched.labelBounds, null);
+    }
+    console.log('PASS native accessibility locates one exact label in the captured window and rejects ambiguous or missing labels.');
     await assert.rejects(takeCapture({ kind: 'window', target: { ...target, owner: 1 } },
       AbortSignal.timeout(11500)), /could not capture/i);
     if (process.env.OMNI_TEST_VISION === '1') {

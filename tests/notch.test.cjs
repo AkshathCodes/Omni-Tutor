@@ -4,11 +4,11 @@ const { notchBounds } = require('../dist/tutor/notch');
 
 test('anchors each size at the top center of a secondary monitor work area', () => {
   const workArea = { x: -1920, y: 40, width: 1920, height: 1000 };
-  assert.deepEqual(notchBounds(workArea, false), { x: -1080, y: 40, width: 240, height: 46 });
+  assert.deepEqual(notchBounds(workArea, false), { x: -1004, y: 40, width: 88, height: 24 });
   const expanded = notchBounds(workArea, true);
   assert.equal(expanded.y, 40);
   assert.equal(expanded.x + expanded.width / 2, -960);
-  assert.ok(expanded.width > 240 && expanded.height > 46);
+  assert.ok(expanded.width === 696 && expanded.height === 590);
 });
 
 test('keeps the expanded notch inside a small work area', () => {

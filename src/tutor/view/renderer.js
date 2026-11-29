@@ -18,6 +18,7 @@ let overviewKey;
 let activeText;
 let renderedTurns;
 let selectedImage;
+let loadedImage;
 let modelCache = [];
 let audio;
 
@@ -49,7 +50,6 @@ function renderTheme() {
   const chosen = state.settings.theme;
   document.documentElement.dataset.theme = chosen === 'system' ? (systemTheme.matches ? 'light' : 'dark') : chosen;
   document.documentElement.dataset.reducedMotion = String(state.settings.reducedMotion);
-  document.documentElement.dataset.notchAccent = state.settings.notchAccent ?? 'iris';
 }
 function turn(role, content) {
   const article = document.createElement('article');
@@ -153,24 +153,29 @@ function renderOverview() {
 }
 
 function apply(next) {
+  const previous = state;
   state = next;
   if (next.client !== undefined) sender = next.client;
   renderTheme();
   const { settings, status, error, draft, capture, mark, microphone } = next;
+  document.documentElement.dataset.capture = String(!!capture);
   if (isNotch) {
     document.documentElement.dataset.notch = next.notchOpen ? 'open' : 'closed';
     $('notch-toggle').setAttribute('aria-expanded', String(!!next.notchOpen));
     $('notch-toggle').setAttribute('aria-label', next.notchOpen ? 'Collapse Omni Tutor' : 'Open Omni Tutor dashboard');
     $('notch-toggle').disabled = !!next.panelOpening;
-    $('notch-indicator').dataset.state = status;
-    text($('notch-label'), status === 'ready' ? 'Omni Tutor' : statusNames[status] ?? 'Omni Tutor');
     if (next.notchOpen && !isExpanded) {
-      showPage('overview');
-      $('notch-start').focus();
+      if (next.hotkeyOwner !== undefined) showPage('tutor');
+      else {
+        showPage('overview');
+        $('notch-start').focus();
+      }
     }
     isExpanded = !!next.notchOpen;
   }
-  const cloud = settings.mode === 'deep' && settings.cloudConsent;
+  const hotkey = sender !== undefined && next.hotkeyOwner === sender;
+  if (hotkey && previous?.hotkeyOwner !== sender) showPage('tutor');
+  const cloud = hotkey || (settings.mode === 'deep' && settings.cloudConsent);
   const demo = !cloud && settings.provider === 'demo';
   const providerName = cloud ? 'ChatGPT reasoning' : demo ? 'Offline demo' : 'Ollama · local';
   const account = next.chatgpt ?? { status: 'disconnected' };
@@ -192,39 +197,44 @@ function apply(next) {
   $('cloudConsent').disabled = !settings.cloudConsent && (!connected || !account.sharing || !catalog.length);
   text($('notch-reason-detail'), !connected ? 'Connect your ChatGPT plan' :
     !account.sharing || !settings.cloudConsent ? 'Set up your reasoning model' : 'Use your ChatGPT subscription');
-  $('send').firstChild.textContent = cloud ? 'Review ' : 'Ask ';
+  $('send').firstChild.textContent = !hotkey && cloud ? 'Review ' : 'Ask ';
   const turnActive = ['thinking', 'responding', 'speaking'].includes(status);
   const recording = microphone !== null && microphone === sender;
   const busy = status !== 'ready';
   const set = (id, property, value) => { if ($(id)[property] !== value) $(id)[property] = value; };
   if (audio?.granted && microphone !== sender && !audio.processing) cancelMic();
+  if (hotkey && next.hotkeyHeld && recording && !audio) void startMic(true);
+  if (audio?.hotkey && !next.hotkeyHeld && !audio.released) {
+    audio.released = true;
+    if (audio.recorder?.state === 'recording') audio.recorder.stop();
+    else if (!audio.recorder) cancelMic();
+  }
   text($('provider-indicator'), providerName);
   text($('notch-provider'), providerName);
-  text($('turn-label'), (demo ? 'Offline demo' : cloud ? (settings.chatgptModel || 'ChatGPT plan') : (settings.mode === 'fast' ? settings.fastModel : settings.model)) + ' · ' + (settings.mode === 'fast' ? 'Fast' : 'Deep learning'));
+  text($('turn-label'), (demo ? 'Offline demo' : cloud ? (settings.chatgptModel || 'ChatGPT plan') : (settings.mode === 'fast' ? settings.fastModel : settings.model)) + ' · ' + (hotkey ? 'Screen tutoring' : settings.mode === 'fast' ? 'Fast' : 'Deep learning'));
   $('status').dataset.state = status;
   text($('status-text'), statusNames[status] ?? 'Ready');
   text($('error'), error);
   $('error').hidden = !error;
-  $('stop').hidden = !turnActive && status !== 'transcribing';
-  $('send').disabled = busy;
+  $('stop').hidden = !turnActive && status !== 'transcribing' && !(hotkey && busy);
+  $('send').disabled = busy || (hotkey && !!capture && loadedImage !== capture.id);
   $('new-session').disabled = busy;
   $('notch-new-session').disabled = busy;
   $('screen-button').disabled = busy;
   $('record').disabled = busy && !recording;
   $('record').setAttribute('aria-pressed', String(recording));
-  text($('record-label'), recording ? 'End recording' : 'Mic');
+  text($('record-label'), recording ? (hotkey ? 'Release shortcut' : 'End recording') : 'Mic');
   $('wave').hidden = !recording;
   $('capture-window').disabled = busy || !next.hasTarget;
   $('capture-window').title = next.hasTarget ? '' : 'Invoke the companion while the study window is active.';
   $('capture-display').disabled = busy || !next.displays.length;
   setOptions($('display-select'), next.displays.map(d => ({ value: String(d.id), label: d.label })));
-  for (const id of ['provider', 'mode', 'theme', 'notchAccent']) {
-    set(id, 'value', settings[id] ?? 'iris');
-  }
+  for (const id of ['provider', 'mode', 'theme']) set(id, 'value', settings[id]);
   set('inline-mode', 'value', settings.mode);
   set('inline-provider', 'value', settings.provider);
   for (const id of ['speak', 'remember', 'reducedMotion', 'cloudConsent']) set(id, 'checked', settings[id]);
-  text($('settings-hotkey'), next.shortcutAvailable ? 'Ctrl + Shift + Space' : 'Shortcut unavailable');
+  text($('settings-hotkey'), next.shortcutAvailable ? 'Hold Ctrl + Shift + Space' : 'Shortcut unavailable');
+  text($('voice-engine'), next.whisperAvailable ? 'Whisper Tiny · English, on device' : 'Windows speech · on device');
   modelOptions();
 
   const transcriptKey = JSON.stringify(next.messages);
@@ -240,15 +250,19 @@ function apply(next) {
   const captureId = capture?.id;
   if (selectedImage !== captureId) {
     selectedImage = captureId;
-    if (capture) $('capture-preview').src = capture.image;
-    else $('capture-preview').removeAttribute('src');
+    loadedImage = undefined;
+    $('capture-preview').removeAttribute('src');
+    if (captureId) void invoke(bridge.preview(captureId).then(image => {
+      if (image && selectedImage === captureId) $('capture-preview').src = image;
+    }));
   }
   $('diagram').hidden = !!capture;
   $('capture-preview').hidden = !capture;
   $('clear-capture').hidden = !capture;
   $('shared-context').hidden = !capture;
-  text($('shared-name'), capture ? (capture.attached ? (cloud ? 'Local only · ' : 'Attached · ') : 'Used · ') + capture.name : '');
-  text($('material-title'), capture ? 'Shared screenshot' : 'Force components');
+  text($('shared-name'), capture ? (capture.attached ?
+    (hotkey ? 'Review before sharing · ' : cloud ? 'Local only · ' : 'Attached · ') : 'Used · ') + capture.name : '');
+  text($('material-title'), capture ? 'Screenshot preview' : 'Force components');
   text($('material-type'), capture ? 'Single frame' : 'Sample lesson');
   text($('material-detail'), capture ? capture.name : 'Mechanics · Vectors');
   const visibleMark = mark && mark.frameId === (captureId || 'demo-vector') ? mark : null;
@@ -295,13 +309,15 @@ async function submitQuestion(question) {
 
 function ask(question) {
   if (!question.trim() || !state || state.status !== 'ready') return;
-  if (state.settings.mode !== 'deep' || !state.settings.cloudConsent) {
+  const hotkey = state.hotkeyOwner === sender && sender !== undefined;
+  if (hotkey && state.capture && loadedImage !== state.capture.id) return;
+  if (hotkey || state.settings.mode !== 'deep' || !state.settings.cloudConsent) {
     submitQuestion(question);
     return;
   }
   if (state.chatgpt?.status !== 'connected' || !state.chatgpt.sharing || !state.chatgptModels?.length) {
     showPage('settings');
-    $(state.chatgpt?.sharing ? 'refresh-chatgpt' : 'connect-chatgpt').focus();
+    $(state.chatgpt?.sharing ? (state.chatgptModels?.length ? 'cloudConsent' : 'refresh-chatgpt') : 'connect-chatgpt').focus();
     return;
   }
   void submitQuestion(question);
@@ -309,6 +325,10 @@ function ask(question) {
 $('compose').addEventListener('submit', event => {
   event.preventDefault();
   ask($('question').value);
+});
+$('capture-preview').addEventListener('load', () => {
+  loadedImage = selectedImage;
+  if (state?.status === 'ready') $('send').disabled = false;
 });
 $('question').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -383,7 +403,7 @@ $('notch-reason').addEventListener('click', async () => {
   $('question').focus();
 });
 $('stop').addEventListener('click', () => { cancelMic(); invoke(bridge.stop()); });
-for (const id of ['provider', 'mode', 'theme', 'notchAccent', 'model', 'fastModel', 'speak', 'remember', 'reducedMotion', 'cloudConsent', 'chatgptModel', 'inline-mode', 'inline-provider']) {
+for (const id of ['provider', 'mode', 'theme', 'model', 'fastModel', 'speak', 'remember', 'reducedMotion', 'cloudConsent', 'chatgptModel', 'inline-mode', 'inline-provider']) {
   $(id).addEventListener('change', event => {
     const element = event.target;
     invoke(bridge.settings({ [id.replace('inline-', '')]: element.type === 'checkbox' ? element.checked : element.value }));
@@ -451,16 +471,19 @@ function animateAudio(recording) {
   });
   recording.animation = requestAnimationFrame(() => animateAudio(recording));
 }
-$('record').addEventListener('click', async () => {
+$('record').addEventListener('click', () => {
   if (audio?.recorder?.state === 'recording') {
-    audio.recorder.stop();
+    if (!audio.hotkey) audio.recorder.stop();
     return;
   }
+  void startMic(false);
+});
+async function startMic(hotkey) {
   if (audio) return;
-  const recording = { chunks: [], cancelled: false, processing: false };
+  const recording = { chunks: [], cancelled: false, processing: false, hotkey };
   audio = recording;
   try {
-    if (!await bridge.microphone(true)) { audio = null; return; }
+    if (!hotkey && !await bridge.microphone(true)) { audio = null; return; }
     recording.granted = true;
     if (state?.microphone !== sender || audio !== recording) {
       cancelMic();
@@ -482,7 +505,8 @@ $('record').addEventListener('click', async () => {
     recording.recorder.addEventListener('error', cancelMic, { once: true });
     recording.recorder.start();
     recording.timer = setTimeout(() => {
-      if (recording.recorder.state === 'recording') recording.recorder.stop();
+      if (hotkey && !recording.released) cancelMic();
+      else if (recording.recorder.state === 'recording') recording.recorder.stop();
     }, 30000);
     if (!state.settings.reducedMotion && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       recording.context = new AudioContext();
@@ -495,7 +519,7 @@ $('record').addEventListener('click', async () => {
     text($('error'), 'The microphone is unavailable. Check Windows microphone access or type your question.');
     $('error').hidden = false;
   }
-});
+}
 window.addEventListener('pagehide', cancelMic);
 window.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;

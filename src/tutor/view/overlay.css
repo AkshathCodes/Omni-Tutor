@@ -1,16 +1,54 @@
 html,body { margin: 0; overflow: hidden; background: transparent; }
 [hidden] { display: none !important; }
 #buddy, #mark { position: absolute; left: 0; top: 0; pointer-events: none; }
-#buddy { width: 33px; height: 33px; transition: transform 86ms cubic-bezier(.2,.65,.4,1); }
-#buddy img { width: 100%; filter: drop-shadow(0 2px 6px #0009); }
-#buddy[data-state="listening"] img, #buddy[data-state="speaking"] img { animation: pulse 1s ease-in-out infinite alternate; }
+#buddy { z-index: 1; width: 33px; height: 33px; transition: transform 86ms cubic-bezier(.2,.65,.4,1); }
+.buddy-pointer {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 2px 3px #08193670);
+}
+.buddy-pointer::before, .buddy-pointer::after, .buddy-pointer i {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.buddy-pointer::before {
+  background: #142941;
+  clip-path: polygon(10% 3%, 94% 49%, 56% 58%, 35% 98%);
+}
+.buddy-pointer::after {
+  background: #1676ec;
+  clip-path: polygon(19% 15%, 79% 48%, 51% 54%, 37% 83%);
+}
+.buddy-pointer i {
+  z-index: 1;
+  background: #6bc6ff;
+  clip-path: polygon(19% 15%, 79% 48%, 51% 54%);
+}
+#buddy:is([data-state="listening"], [data-state="speaking"]) .buddy-pointer {
+  animation: pulse 1s ease-in-out infinite alternate;
+}
+#buddy[data-state="listening"]::after {
+  content: 'Listening';
+  position: absolute;
+  top: 5px;
+  left: 36px;
+  padding: 5px 8px;
+  color: #d9eeff;
+  background: #17283b;
+  border-radius: 7px;
+  font: 600 12px "Segoe UI", sans-serif;
+}
+#buddy.quiet, #buddy.quiet .buddy-pointer { animation: none; transition: none; }
 #mark { box-sizing: border-box; border: 3px solid #9bf6e0; border-radius: 7px; background: #9bf6e014; box-shadow: 0 0 0 2px #192c41a6, 0 0 18px #93f9df4d; animation: show 140ms ease-out; }
 #mark.circle { border-radius: 50%; }
 #mark.underline { border-width: 0 0 4px; background: transparent; box-shadow: none; }
 #mark.pointer, #mark.arrow { border: 0; background: none; box-shadow: none; }
-#mark.pointer::before, #mark.arrow::before { content: '➤'; display: block; color: #a6ffe6; text-shadow: 0 1px 6px #000; font: 28px "Segoe UI Symbol", sans-serif; }
+#mark.arrow::before { content: '➤'; display: block; color: #a6ffe6; text-shadow: 0 1px 6px #000; font: 28px "Segoe UI Symbol", sans-serif; }
 #mark span { position: absolute; top: calc(100% + 5px); left: 0; width: max-content; max-width: 270px; background: #162b3c; color: #e5fff7; padding: 5px 9px; border-radius: 6px; font: 600 13px "Segoe UI", sans-serif; }
 #mark.quiet { animation: none; }
 @keyframes show { from { opacity: .1; } to { opacity: 1; } }
 @keyframes pulse { to { transform: scale(1.16); } }
-@media (prefers-reduced-motion: reduce) { #mark, #buddy, #buddy img { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { #mark, #buddy, .buddy-pointer { animation: none !important; transition: none !important; } }

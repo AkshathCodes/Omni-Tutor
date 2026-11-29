@@ -1,11 +1,30 @@
 import { app, safeStorage, shell } from "electron";
 import path from "node:path";
 import type { ChatGPTClient, ChatGPTModel, SessionState } from "../../vendor/siwc-local/dist/index.js" with { "resolution-mode": "import" };
-import { isReasoningModel, lessonPrompt, type Message } from "./contracts";
+import { isReasoningModel, lessonPrompt, object, type Message } from "./contracts";
 
 const allowed = "https://auth.openai.com";
 type AccountAction = "connect" | "cancel" | "disconnect" | "usage" | "models";
 const noAccount: SessionState = { status: "disconnected", sharing: false };
+const screenFormat = {
+  type: "json_schema", name: "screen_tutoring", strict: true,
+  schema: {
+    type: "object", additionalProperties: false, required: ["answer", "mark"],
+    properties: {
+      answer: { type: "string" },
+      mark: { anyOf: [{ type: "null" }, {
+        type: "object", additionalProperties: false,
+        required: ["type", "x", "y", "width", "height", "label", "confidence"],
+        properties: {
+          type: { type: "string", enum: ["pointer", "box", "circle", "underline", "arrow"] },
+          x: { type: "number" }, y: { type: "number" },
+          width: { type: "number" }, height: { type: "number" },
+          label: { type: "string" }, confidence: { type: "number" },
+        },
+      }] },
+    },
+  },
+} as const;
 
 export class ChatGPTConnection {
   state: SessionState = noAccount;
@@ -81,18 +100,32 @@ export class ChatGPTConnection {
   async stream(input: {
     model: string; question: Message;
     signal: AbortSignal; emit: (text: string) => void;
+    screen?: { jpeg: string; propose: (mark: unknown) => void };
   }): Promise<void> {
     if (this.state.status !== "connected" || !this.state.sharing) {
       throw Error("Connect an eligible ChatGPT plan in Settings before asking.");
     }
     const client = await this.client();
-    await client.streamResponse({
+    const screen = input.screen;
+    const result = await client.streamResponse({
       model: input.model,
       input: [input.question],
       reasoningEffort: "medium",
-      instructions: lessonPrompt("deep"),
+      instructions: lessonPrompt("deep", !screen) + (screen ?
+        " Use the supplied answer and mark fields. Use null unless a mark helps answer the question and the target is clearly visible. " +
+        "A mark uses normalized coordinates, confidence from 0 to 1, and a single-line label up to 80 characters." : ""),
+      ...(screen ? { attachment: { jpeg: "data:image/jpeg;base64," + screen.jpeg, format: screenFormat } } : {}),
       signal: input.signal,
-      onDelta: input.emit,
+      onDelta: screen ? undefined : input.emit,
     });
+    if (screen) {
+      let output: unknown;
+      try { output = JSON.parse(result.text); }
+      catch { throw Error("ChatGPT returned an unreadable screen explanation."); }
+      const { answer, mark } = object(output);
+      if (typeof answer !== "string" || !answer.trim()) throw Error("ChatGPT returned no screen explanation.");
+      input.emit(answer);
+      screen.propose(mark);
+    }
   }
 }

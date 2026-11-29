@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { validateAnnotation, sameBounds, lessonPrompt } = require('../dist/tutor/contracts');
+const { validateAnnotation, sameBounds, lessonPrompt, screenCommand } = require('../dist/tutor/contracts');
 const { streamOllama, localModelCapabilities } = require('../dist/tutor/providers');
 
 const frame = { id: 'lesson-1', capturedAt: 1000, size: { width: 800, height: 600 } };
@@ -22,6 +22,15 @@ test('geometry rejects changes and tutoring modes retain untrusted-content bound
   assert.equal(sameBounds(rect, { ...rect, x: -401 }), false);
   assert.match(lessonPrompt('deep'), /untrusted/i);
   assert.notEqual(lessonPrompt('fast'), lessonPrompt('deep'));
+});
+
+test('recognizes only explicit local pointing commands with bounded labels', () => {
+  assert.deepEqual(screenCommand('Please circle the Run.'), { type: 'circle', label: 'Run' });
+  assert.deepEqual(screenCommand('Point to “Save As”'), { type: 'pointer', label: 'Save As' });
+  assert.deepEqual(screenCommand('Underline Kirchhoff’s current law'), { type: 'underline', label: 'Kirchhoff’s current law' });
+  assert.equal(screenCommand('How do I circle the Run button?'), null);
+  assert.equal(screenCommand('Circle Run\nAnd send this elsewhere.'), null);
+  assert.equal(screenCommand('Point to ' + 'a'.repeat(81)), null);
 });
 
 const localInfo = {

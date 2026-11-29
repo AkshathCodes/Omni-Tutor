@@ -8,36 +8,29 @@
   background: transparent;
 }
 [data-window="notch"] .skip { display: none; }
-.notch { display: grid; flex: 0 0 46px; place-items: start center; }
+.notch { display: grid; flex: 0 0 24px; place-items: start center; }
 .notch-trigger {
-  width: min(240px, 100%);
-  height: 46px;
-  display: grid;
-  grid-template-columns: 26px max-content 12px;
-  align-items: center;
-  justify-content: center;
-  gap: 11px;
-  border: 1px solid #29364d;
-  border-top: 0;
-  border-radius: 0 0 25px 25px;
-  background: #131929;
-  color: #f7f9ff;
-  font-size: 13px;
-  font-weight: 675;
-  letter-spacing: .01em;
+  position: relative;
+  width: min(88px, 100%);
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
-.notch-trigger:focus-visible { outline-offset: -4px; }
-.notch-trigger img { width: 26px; height: 26px; }
-.notch-indicator {
-  width: 8px;
-  height: 8px;
-  margin-left: 3px;
-  background: #87dec9;
-  box-shadow: 0 0 0 3px #87dec92a;
-  border-radius: 50%;
+.notch-trigger::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: min(60px, 85%);
+  height: 3px;
+  transform: translateX(-50%);
+  border-radius: 3px;
+  background: #469bf1;
+  opacity: .68;
 }
-.notch-indicator:is([data-state="capturing"], [data-state="listening"]) { background: #f8aabb; }
-.notch-indicator:is([data-state="thinking"], [data-state="responding"], [data-state="speaking"]) { background: #beb8ff; }
+.notch-trigger:hover::before, .notch-trigger:focus-visible::before { opacity: 1; }
+.notch-trigger:focus-visible { outline: 0; }
 [data-window="notch"]:not([data-notch="open"]) .app { display: none; }
 [data-window="notch"] .app {
   display: block;
@@ -114,9 +107,14 @@
 }
 [data-window="notch"] .desk { display: block; }
 [data-window="notch"] #tutor-page :is(.intro, .material) { display: none; }
+[data-window="notch"][data-capture="true"] .desk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); }
+[data-window="notch"][data-capture="true"] #tutor-page .material { display: block; order: 0; padding: 10px; }
+[data-window="notch"][data-capture="true"] .material :is(.examples, .panel-kicker, .example-chip, #material-detail) { display: none; }
+[data-window="notch"][data-capture="true"] .material .display-row { flex-wrap: wrap; }
 [data-window="notch"] .conversation { min-height: 360px; }
 [data-window="notch"] .transcript { max-height: 228px; }
 @media (max-width: 460px) {
+  [data-window="notch"][data-capture="true"] .desk { grid-template-columns: 1fr; }
   .notch-hero { align-items: start; flex-direction: column; }
   .notch-facts { grid-template-columns: 1fr; gap: 10px; }
   .notch-facts div { padding: 0; }
@@ -124,13 +122,6 @@
   [data-window="notch"] .row { flex-wrap: wrap; }
 }
 
-/* A shared collar keeps the expanded panel visually attached to the collapsed control. */
-:root { --notch-signal: #a9adff; }
-:root[data-notch-accent="mint"] { --notch-signal: #81e0c6; }
-:root[data-notch-accent="amber"] { --notch-signal: #f2c981; }
-[data-window="notch"][data-notch="open"] .notch-trigger { border-radius: 0; border-bottom: 0; }
-[data-window="notch"][data-notch="open"] .app { border-top: 0; }
-.notch-indicator { background: var(--notch-signal); box-shadow: 0 0 0 3px color-mix(in srgb, var(--notch-signal), transparent 81%); }
 .notch-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

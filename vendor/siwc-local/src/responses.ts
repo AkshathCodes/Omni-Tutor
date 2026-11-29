@@ -1,4 +1,4 @@
-// Omni Tutor changes: add reasoning effort and restrict outbound request headers.
+// Omni Tutor changes: support reviewed screen turns, add reasoning effort, and restrict request headers.
 import OpenAI from "openai";
 import { apiError, ChatGPTError, isObject } from "./errors.js";
 import type { StreamResponseOptions } from "./types.js";
@@ -13,6 +13,13 @@ export async function streamResponse(
     !isObject(message) || !["user", "assistant", "developer"].includes(String(message.role)) || typeof message.content !== "string"
   )) {
     throw new ChatGPTError("invalid_request", "Use text messages with user, assistant, or developer roles. Put system guidance in instructions.");
+  }
+
+  const attachment = options.attachment;
+  const question = input[0];
+  if (attachment && (input.length !== 1 || question?.role !== "user" || attachment.jpeg.length > 4_000_000 ||
+      !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(attachment.jpeg))) {
+    throw new ChatGPTError("invalid_request", "Screen tutoring requires one question and one inline JPEG.");
   }
 
   // The DevKit supplies the selected ChatGPT account's refreshed OAuth token.
@@ -48,7 +55,11 @@ export async function streamResponse(
   try {
     const result = await client.responses.create({
       model: options.model,
-      input: input.map((message) => ({ role: message.role, content: message.content })),
+      input: attachment && question ? [{ role: "user", content: [
+        { type: "input_text", text: question.content },
+        { type: "input_image", image_url: attachment.jpeg, detail: "high" },
+      ] }] : input.map((message) => ({ role: message.role, content: message.content })),
+      ...(attachment ? { text: { format: attachment.format } } : {}),
       ...(options.reasoningEffort ? { reasoning: { effort: options.reasoningEffort } } : {}),
       ...(options.instructions !== undefined ? { instructions: options.instructions } : {}),
       store: false,

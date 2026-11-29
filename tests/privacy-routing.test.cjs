@@ -17,6 +17,11 @@ test('reasoning discovery rejects other account catalog entries', () => {
   }
 });
 
+test('hotkey screen turns require the ChatGPT path even in Fast mode', () => {
+  assert.equal(effectiveProvider({ ...defaultSettings, mode: 'fast', provider: 'ollama' }, true), 'chatgpt');
+  assert.equal(effectiveProvider(defaultSettings, true), 'chatgpt');
+});
+
 test('ChatGPT requires per-question approval and receives only the reviewed text', () => {
   assert.equal(makeCloudQuestion('Question', false), null);
   assert.equal(makeCloudQuestion(' ', true), null);

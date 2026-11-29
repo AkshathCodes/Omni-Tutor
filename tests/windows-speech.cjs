@@ -10,7 +10,7 @@ const load = Module._load;
 Module._load = function (specifier, ...args) {
   return specifier === 'electron' ? {} : load.call(this, specifier, ...args);
 };
-const { transcribe } = require('../dist/tutor/windows');
+const { findWhisper, transcribe, transcribeWhisper } = require('../dist/tutor/windows');
 Module._load = load;
 
 async function verify() {
@@ -42,6 +42,21 @@ async function verify() {
     const words = await transcribe(pcm, AbortSignal.timeout(35000));
     assert.match(words, /test|tutor/i);
     console.log('PASS real local Windows recognizer:', words);
+    if (process.env.OMNI_WHISPER_HOME) {
+      const whisper = findWhisper(process.env.OMNI_WHISPER_HOME);
+      assert.ok(whisper, 'Expected the verified local Whisper runtime and model.');
+      const started = performance.now();
+      const transcript = await transcribeWhisper(bytes, AbortSignal.timeout(15000), whisper);
+      assert.match(transcript, /this is a test of the local tutor/i);
+      console.log('PASS real local Whisper Tiny in ' + Math.round(performance.now() - started) + ' ms:', transcript);
+      assert.equal(await transcribe(pcm, AbortSignal.timeout(15000), whisper), transcript);
+      const unavailable = { ...whisper, executable: path.join(directory, 'unavailable.exe') };
+      assert.equal(await transcribe(pcm, AbortSignal.timeout(15000), unavailable), words);
+      console.log('PASS normal transcription uses Whisper and missing runtime falls back to Windows speech.');
+      assert.equal(await transcribe(new ArrayBuffer(32000), new AbortController().signal, whisper), '');
+      await assert.rejects(transcribe(pcm, AbortSignal.abort(), whisper), { name: 'AbortError' });
+      console.log('PASS silence and a canceled turn bypass Whisper.');
+    }
   } finally {
     await fs.unlink(wave).catch(() => {});
     await fs.rmdir(directory);

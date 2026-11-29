@@ -1,6 +1,7 @@
-import { BrowserWindow, screen } from "electron";
+import { BrowserWindow, nativeImage, screen } from "electron";
 import path from "node:path";
 import type { Bounds, Mark } from "./contracts";
+import type { Capture } from "./windows";
 
 export const views = path.resolve(__dirname, "../../src/tutor/view");
 
@@ -15,6 +16,22 @@ export function lockWindow(window: BrowserWindow): void {
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
   window.setContentProtection(true);
+}
+
+export function sameMarkPixels(before: Capture, after: Capture, bounds: Bounds): boolean {
+  if (before.fingerprint === after.fingerprint) return true;
+  const { width, height } = before.size;
+  if (after.size.width !== width || after.size.height !== height) return false;
+  // Keep a small margin so a control's border and immediate surroundings participate in the check.
+  const x = Math.max(0, Math.floor(bounds.x * width) - 8);
+  const y = Math.max(0, Math.floor(bounds.y * height) - 8);
+  const right = Math.min(width, Math.ceil((bounds.x + bounds.width) * width) + 8);
+  const bottom = Math.min(height, Math.ceil((bounds.y + bounds.height) * height) + 8);
+  const region = { x, y, width: right - x, height: bottom - y };
+  const read = (frame: Capture) =>
+    nativeImage.createFromBuffer(Buffer.from(frame.jpeg, "base64")).crop(region).toBitmap();
+  const pixels = read(before);
+  return pixels.length > 0 && pixels.equals(read(after));
 }
 
 export class DesktopOverlay {
@@ -55,7 +72,7 @@ export class DesktopOverlay {
     this.stopCursor();
     let busy = false;
     this.cursorTimer = setInterval(async () => {
-      if (!visible() || quiet()) {
+      if (!visible()) {
         if (!this.marking) for (const window of this.windows.values()) if (!window.isDestroyed()) window.hide();
         return;
       }
@@ -65,13 +82,14 @@ export class DesktopOverlay {
         const point = screen.getCursorScreenPoint();
         const display = screen.getDisplayNearestPoint(point);
         const window = await this.window(display);
-        if (!visible() || quiet() || window.isDestroyed() || this.marking) return;
+        if (!visible() || window.isDestroyed() || this.marking) return;
         for (const [id, other] of this.windows) {
           if (id !== display.id && !other.isDestroyed()) other.hide();
         }
         window.showInactive();
         window.webContents.send("tutor:position", {
-          x: point.x - display.bounds.x + 17, y: point.y - display.bounds.y + 21, state: state(),
+          x: point.x - display.bounds.x + 17, y: point.y - display.bounds.y + 21,
+          state: state(), reducedMotion: quiet(),
         });
       } catch {
         // The panel remains usable if an overlay cannot be loaded.
@@ -90,14 +108,17 @@ export class DesktopOverlay {
     for (const [id, other] of this.windows) {
       if (id !== display.id && !other.isDestroyed()) other.hide();
     }
+    const cursor = screen.getCursorScreenPoint();
+    const origin = !reducedMotion && screen.getDisplayNearestPoint(cursor).id === display.id
+      ? { x: cursor.x - display.bounds.x + 17, y: cursor.y - display.bounds.y + 21 } : null;
     window.showInactive();
     window.webContents.send("tutor:mark", {
-      type: mark.type, label: mark.label, reducedMotion,
+      type: mark.type, label: mark.label, reducedMotion, origin,
       x: bounds.x - display.bounds.x + bounds.width * mark.x,
       y: bounds.y - display.bounds.y + bounds.height * mark.y,
       width: bounds.width * mark.width, height: bounds.height * mark.height,
     });
-    this.markerTimer = setTimeout(() => this.clearMark(), 2200);
+    this.markerTimer = setTimeout(() => this.clearMark(), 3200);
   }
 
   clearMark(): void {

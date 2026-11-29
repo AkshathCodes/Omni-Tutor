@@ -25,19 +25,30 @@ model download was needed. Electron 45.5.0 is pinned. [Electron releases](https:
   main-process session with the full workspace. Its collapsed state shows the tutor status.
   Opening it expands in place to show the overview, tutor, recent sessions, and settings.
   Bounds are computed in display work-area coordinates, including secondary monitors.
-  Expansion checks the foreground window before the notch takes keyboard focus.
-- **Windows surface selection.** `windows.ts` records the foreground HWND and owning process
-  on invocation. A separate capture action samples that exact HWND with Win32 PrintWindow, or
-  that selected display, and shows a temporary JPEG. The selected frame is eligible for one
-  turn. A separate desktop-mark action rechecks the image and geometry before drawing.
+  During push-to-talk, the cursor indicates listening and the notch stays compact. Release
+  opens the review pane. A verified mark lets the pointer move from the cursor to the target.
+  These interaction choices follow the public Clicky capture-to-pointer flow.
+  [Clicky companion source](https://github.com/farzaa/clicky/blob/main/leanring-buddy/CompanionManager.swift)
+- **Windows surface selection.** `windows.ts` registers one Win32 hotkey and watches the
+  registered keys for release while held. It records the foreground HWND on activation and
+  captures that window with Win32 PrintWindow. Manual capture can select a window or display.
+  Before drawing an automatic mark, the app checks the foreground window, pixels, and geometry.
+  Foreground and capture checks run in the same Win32 capture process. Renderers fetch the JPEG
+  once per capture ID and receive capture metadata in subsequent state updates.
 - **Providers.** The offline demo, fixed-loopback Ollama adapter, and official ChatGPT DevKit
   share a streaming turn model. Ollama validates that a model resolves to an installed weights
   blob before sending conversation content. ChatGPT discovery and OpenAI inference are
-  user-driven. A native confirmation approves one question at a time. The cloud connection
-  stays in the main process and accepts only the reviewed question text.
+  user-driven. A native confirmation approves one question and, for a hotkey turn, one JPEG.
+  The cloud connection stays in the main process. Screen turns return an explanation and an
+  optional mark with validated coordinates.
+  Direct pointing commands first try a unique exact accessibility name in the captured
+  HWND. A successful lookup draws the mark locally without model inference. Pixel checks
+  use the exact labeled region and surrounding pixels for this path. Cloud marks verify
+  the full screenshot because the rest of the image can inform the model's choice.
 - **Speech and visual feedback.** Chromium records at most 30 seconds and converts the audio
-  to 16 kHz PCM. Windows System.Speech consumes a WAV stream in memory and produces an editable
-  transcript. Responses can be spoken in chunks using the installed Windows voice. Annotations
+  to 16 kHz PCM. A deterministic energy check skips silent input. The optional Whisper Tiny
+  English model runs locally on the CPU with WAV over stdin. Windows System.Speech provides
+  local fallback and speaks responses using the installed Windows voice. Annotations
   use normalized bounds, a frame ID, a freshness window, and a confidence threshold. Renderer
   output uses text nodes, and visual types are allowlisted.
 - **Persistence.** `store.ts` validates data loaded from JSON and atomically replaces the settings
