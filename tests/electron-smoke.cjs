@@ -1,4 +1,4 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, safeStorage } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -74,9 +74,12 @@ app.whenReady().then(async () => {
   await until(() => evalIn(workspace, 'document.documentElement.dataset.theme === "light"'));
   await snap(workspace, 'light');
   const file = path.join(testDir, 'tutor.json');
-  assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).current.messages.length, 2);
+  const saved = JSON.parse(await fs.readFile(file, 'utf8'));
+  assert.equal(saved.current, undefined);
+  const savedHistory = JSON.parse(safeStorage.decryptString(Buffer.from(saved.history, 'base64')));
+  assert.equal(savedHistory.current.messages.length, 2);
   await evalIn(workspace, 'window.tutor.settings({ remember: false, reducedMotion: false, theme: "dark" })');
-  assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).current, undefined);
+  assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).history, undefined);
   console.log('PASS light theme, preference persistence, and history removal from disk');
 
   await evalIn(workspace, 'window.tutor.session("new")');

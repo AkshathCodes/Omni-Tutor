@@ -102,11 +102,19 @@ test('conversation saving is opt-in and disabling it removes saved messages on d
   const { loadData, saveData } = require('../dist/tutor/store');
   const { defaultSettings } = require('../dist/tutor/contracts');
   const current = { id: 'demo-lesson', created: 123, messages: [{ role: 'user', content: 'Synthetic question' }] };
-  assert.equal(loadData(filename).settings.remember, false);
+  const cipher = {
+    encrypt: value => Buffer.from(value).toString('base64'),
+    decrypt: value => Buffer.from(value, 'base64').toString(),
+  };
+  assert.equal(loadData(filename, cipher).settings.remember, false);
   const data = { settings: { ...defaultSettings, remember: true }, current, recent: [] };
-  saveData(filename, data);
-  assert.deepEqual(loadData(filename).current, current);
-  saveData(filename, { ...data, settings: { ...data.settings, remember: false } });
-  assert.equal(loadData(filename).current, undefined);
+  saveData(filename, data, cipher);
+  assert.deepEqual(loadData(filename, cipher).current, current);
+  assert.equal(fs.readFileSync(filename, 'utf8').includes('Synthetic question'), false);
+  const blocked = { ...cipher, encrypt: () => { throw Error('OS refused encryption'); } };
+  assert.throws(() => saveData(filename, data, blocked), /OS refused encryption/);
+  assert.deepEqual(loadData(filename, cipher).current, current);
+  saveData(filename, { ...data, settings: { ...data.settings, remember: false } }, cipher);
+  assert.equal(loadData(filename, cipher).current, undefined);
   assert.equal(fs.readFileSync(filename, 'utf8').includes('Synthetic question'), false);
 });

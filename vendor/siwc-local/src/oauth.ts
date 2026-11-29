@@ -1,3 +1,4 @@
+// Omni Tutor change: omit the stored account email from the browser authorization URL.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type RequestListener } from "node:http";
 import { spawn } from "node:child_process";
@@ -281,7 +282,6 @@ export async function authorize(
     if (!previous?.clientId) authorization.searchParams.set("agent_name_hint", config.appName);
     // Keep saved tokens out of browser URLs, which default openers expose in
     // process arguments. The verified subject check below binds saved profiles.
-    if (previous?.identity?.email) authorization.searchParams.set("login_hint", previous.identity.email);
     if (options.reconsent) authorization.searchParams.set("prompt", "consent");
     await (config.openBrowser ?? defaultOpenBrowser)(authorization.toString());
     const callback = await listener.result;

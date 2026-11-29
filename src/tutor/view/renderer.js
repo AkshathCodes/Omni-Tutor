@@ -49,6 +49,7 @@ function renderTheme() {
   const chosen = state.settings.theme;
   document.documentElement.dataset.theme = chosen === 'system' ? (systemTheme.matches ? 'light' : 'dark') : chosen;
   document.documentElement.dataset.reducedMotion = String(state.settings.reducedMotion);
+  document.documentElement.dataset.notchAccent = state.settings.notchAccent ?? 'iris';
 }
 function turn(role, content) {
   const article = document.createElement('article');
@@ -162,20 +163,21 @@ function apply(next) {
     $('notch-toggle').setAttribute('aria-label', next.notchOpen ? 'Collapse Omni Tutor' : 'Open Omni Tutor dashboard');
     $('notch-toggle').disabled = !!next.panelOpening;
     $('notch-indicator').dataset.state = status;
+    text($('notch-label'), status === 'ready' ? 'Omni Tutor' : statusNames[status] ?? 'Omni Tutor');
     if (next.notchOpen && !isExpanded) {
       showPage('overview');
       $('notch-start').focus();
     }
     isExpanded = !!next.notchOpen;
   }
-  const demo = settings.provider === 'demo';
-  const cloud = settings.provider === 'chatgpt';
-  const providerName = demo ? 'Offline demo' : cloud ? 'ChatGPT plan' : 'Ollama · local';
+  const cloud = settings.mode === 'deep' && settings.cloudConsent;
+  const demo = !cloud && settings.provider === 'demo';
+  const providerName = cloud ? 'ChatGPT reasoning' : demo ? 'Offline demo' : 'Ollama · local';
   const account = next.chatgpt ?? { status: 'disconnected' };
   const connected = account.status === 'connected';
   const connecting = account.status === 'connecting';
   text($('account-state'), connecting ? 'Waiting for browser sign-in' :
-    connected ? (account.identity?.email || 'Account connected') +
+    connected ? 'Account connected' +
       (account.sharing ? ' · Plan usage enabled' : ' · Plan usage off') :
       account.status === 'reauth_required' ? 'Sign-in required again' : 'Disconnected');
   $('connect-chatgpt').hidden = connecting || (connected && account.sharing);
@@ -187,7 +189,10 @@ function apply(next) {
   setOptions($('chatgptModel'), [{label: 'Choose a model', value: ''},
     ...catalog.map(model => ({label: model.displayName, value: model.slug}))], settings.chatgptModel ?? '');
   $('chatgptModel').disabled = !catalog.length;
-  $('cloudConsent').disabled = !connected || !account.sharing;
+  $('cloudConsent').disabled = !settings.cloudConsent && (!connected || !account.sharing || !catalog.length);
+  text($('notch-reason-detail'), !connected ? 'Connect your ChatGPT plan' :
+    !account.sharing || !settings.cloudConsent ? 'Set up your reasoning model' : 'Use your ChatGPT subscription');
+  $('send').firstChild.textContent = cloud ? 'Review ' : 'Ask ';
   const turnActive = ['thinking', 'responding', 'speaking'].includes(status);
   const recording = microphone !== null && microphone === sender;
   const busy = status !== 'ready';
@@ -213,7 +218,9 @@ function apply(next) {
   $('capture-window').title = next.hasTarget ? '' : 'Invoke the companion while the study window is active.';
   $('capture-display').disabled = busy || !next.displays.length;
   setOptions($('display-select'), next.displays.map(d => ({ value: String(d.id), label: d.label })));
-  for (const id of ['provider', 'mode', 'theme']) set(id, 'value', settings[id]);
+  for (const id of ['provider', 'mode', 'theme', 'notchAccent']) {
+    set(id, 'value', settings[id] ?? 'iris');
+  }
   set('inline-mode', 'value', settings.mode);
   set('inline-provider', 'value', settings.provider);
   for (const id of ['speak', 'remember', 'reducedMotion', 'cloudConsent']) set(id, 'checked', settings[id]);
@@ -240,7 +247,7 @@ function apply(next) {
   $('capture-preview').hidden = !capture;
   $('clear-capture').hidden = !capture;
   $('shared-context').hidden = !capture;
-  text($('shared-name'), capture ? (capture.attached ? 'Attached · ' : 'Used · ') + capture.name : '');
+  text($('shared-name'), capture ? (capture.attached ? (cloud ? 'Local only · ' : 'Attached · ') : 'Used · ') + capture.name : '');
   text($('material-title'), capture ? 'Shared screenshot' : 'Force components');
   text($('material-type'), capture ? 'Single frame' : 'Sample lesson');
   text($('material-detail'), capture ? capture.name : 'Mechanics · Vectors');
@@ -275,13 +282,29 @@ function invoke(promise) {
     $('error').hidden = false;
   });
 }
-function ask(question) {
-  if (!question.trim() || !state || state.status !== 'ready') return;
+async function submitQuestion(question) {
+  const previous = $('question').value;
   $('question').value = '';
   $('send').disabled = true;
   showOptions('capture-options', false);
   showOptions('modes', false);
-  invoke(bridge.ask(question));
+  const accepted = await invoke(bridge.ask(question));
+  if (accepted === false && !$('question').value) $('question').value = previous || question;
+  $('send').disabled = state.status !== 'ready';
+}
+
+function ask(question) {
+  if (!question.trim() || !state || state.status !== 'ready') return;
+  if (state.settings.mode !== 'deep' || !state.settings.cloudConsent) {
+    submitQuestion(question);
+    return;
+  }
+  if (state.chatgpt?.status !== 'connected' || !state.chatgpt.sharing || !state.chatgptModels?.length) {
+    showPage('settings');
+    $(state.chatgpt?.sharing ? 'refresh-chatgpt' : 'connect-chatgpt').focus();
+    return;
+  }
+  void submitQuestion(question);
 }
 $('compose').addEventListener('submit', event => {
   event.preventDefault();
@@ -342,8 +365,25 @@ $('notch-start').addEventListener('click', () => {
   showPage('tutor');
   $('question').focus();
 });
+$('notch-screen').addEventListener('click', async () => {
+  await invoke(bridge.settings({ mode: 'fast' }));
+  showPage('tutor');
+  showOptions('capture-options', true);
+  $('capture-window').focus();
+});
+$('notch-reason').addEventListener('click', async () => {
+  if (state.chatgpt?.status !== 'connected' || !state.chatgpt.sharing ||
+      !state.settings.cloudConsent || !state.chatgptModels?.length) {
+    showPage('settings');
+    $(state.chatgpt?.sharing ? (state.chatgptModels?.length ? 'cloudConsent' : 'refresh-chatgpt') : 'connect-chatgpt').focus();
+    return;
+  }
+  await invoke(bridge.settings({ mode: 'deep' }));
+  showPage('tutor');
+  $('question').focus();
+});
 $('stop').addEventListener('click', () => { cancelMic(); invoke(bridge.stop()); });
-for (const id of ['provider', 'mode', 'theme', 'model', 'fastModel', 'speak', 'remember', 'reducedMotion', 'cloudConsent', 'chatgptModel', 'inline-mode', 'inline-provider']) {
+for (const id of ['provider', 'mode', 'theme', 'notchAccent', 'model', 'fastModel', 'speak', 'remember', 'reducedMotion', 'cloudConsent', 'chatgptModel', 'inline-mode', 'inline-provider']) {
   $(id).addEventListener('change', event => {
     const element = event.target;
     invoke(bridge.settings({ [id.replace('inline-', '')]: element.type === 'checkbox' ? element.checked : element.value }));

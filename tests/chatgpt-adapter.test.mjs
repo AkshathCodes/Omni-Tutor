@@ -5,37 +5,36 @@ import { streamResponse } from '../vendor/siwc-local/dist/responses.js';
 const sse = values => new Response(values.map(value => 'data: ' + JSON.stringify(value) + '\n\n').join(''),
   { headers: { 'content-type': 'text/event-stream' } });
 const options = {
-  model: 'synthetic-eligible-model',
-  input: [
-    { role: 'user', content: 'Prior question' },
-    { role: 'assistant', content: 'Prior response' },
-    { role: 'user', content: 'Which component uses sine?' },
-  ],
+  model: 'gpt-6.2-sol',
+  input: [{ role: 'user', content: 'Which component uses sine?' }],
+  reasoningEffort: 'medium',
 };
 
-test('ChatGPT OAuth adapter sends only the selected image and streams through completion', async t => {
+test('ChatGPT sends the reviewed text through plan OAuth and streams with reasoning effort', async t => {
   const chunks = [];
+  const old = process.env.OPENAI_CUSTOM_HEADERS;
+  process.env.OPENAI_CUSTOM_HEADERS = 'X-Private-Label: synthetic-private-value';
+  t.after(() => { if (old === undefined) delete process.env.OPENAI_CUSTOM_HEADERS;
+    else process.env.OPENAI_CUSTOM_HEADERS = old; });
   const fetch = t.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(String(url), 'https://api.openai.com/v1/responses');
     assert.equal(new Headers(init.headers).get('authorization'), 'Bearer synthetic-token');
     assert.equal(init.redirect, 'error');
+    assert.equal(new Headers(init.headers).has('x-private-label'), false);
     const request = JSON.parse(init.body);
     assert.equal(request.store, false);
     assert.equal(request.stream, true);
-    assert.deepEqual(request.input.slice(0, 2), options.input.slice(0, 2));
-    assert.deepEqual(request.input.at(-1), { role: 'user', content: [
-      { type: 'input_text', text: 'Which component uses sine?' },
-      { type: 'input_image', image_url: 'data:image/jpeg;base64,YQ==', detail: 'auto' },
-    ] });
+    assert.deepEqual(request.reasoning, { effort: 'medium' });
+    assert.deepEqual(request.input, [{ role: 'user', content: 'Which component uses sine?' }]);
+    assert.doesNotMatch(JSON.stringify(request), /image|screenshot fixture|prior conversation/i);
     return sse([{ type: 'response.output_text.delta', delta: 'Use sine for the opposite component.' },
       { type: 'response.completed', response: { status: 'completed' } }]);
   });
-  const result = await streamResponse('synthetic-token', { ...options, image: 'YQ==', onDelta: delta => chunks.push(delta) },
-    new AbortController().signal);
+  const result = await streamResponse('synthetic-token', {
+    ...options, image: 'screenshot fixture', previousResponseId: 'prior conversation',
+    onDelta: delta => chunks.push(delta),
+  }, new AbortController().signal);
   assert.deepEqual(chunks, [result.text]);
-  assert.equal(fetch.mock.callCount(), 1);
-  await assert.rejects(streamResponse('synthetic-token', { ...options, image: 'https://invalid.test/image' },
-    new AbortController().signal), { code: 'invalid_request' });
   assert.equal(fetch.mock.callCount(), 1);
 });
 

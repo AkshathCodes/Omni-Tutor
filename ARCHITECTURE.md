@@ -33,15 +33,16 @@ model download was needed. Electron 45.5.0 is pinned. [Electron releases](https:
 - **Providers.** The offline demo, fixed-loopback Ollama adapter, and official ChatGPT DevKit
   share a streaming turn model. Ollama validates that a model resolves to an installed weights
   blob before sending conversation content. ChatGPT discovery and OpenAI inference are
-  user-driven. The cloud connection stays in the main process.
+  user-driven. A native confirmation approves one question at a time. The cloud connection
+  stays in the main process and accepts only the reviewed question text.
 - **Speech and visual feedback.** Chromium records at most 30 seconds and converts the audio
   to 16 kHz PCM. Windows System.Speech consumes a WAV stream in memory and produces an editable
   transcript. Responses can be spoken in chunks using the installed Windows voice. Annotations
   use normalized bounds, a frame ID, a freshness window, and a confidence threshold. Renderer
   output uses text nodes, and visual types are allowlisted.
 - **Persistence.** `store.ts` validates data loaded from JSON and atomically replaces the settings
-  file. Saving conversation text is off by default. OAuth credential encryption uses Electron
-  safeStorage and Windows DPAPI. No central service is required.
+  file. Saving conversation text is off by default. The default Windows profile uses Local AppData. OAuth credentials and optional history use
+  Electron safeStorage and Windows DPAPI. No central service is required.
 
 ## Later phases
 

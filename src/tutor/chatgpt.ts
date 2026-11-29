@@ -1,7 +1,7 @@
 import { app, safeStorage, shell } from "electron";
 import path from "node:path";
 import type { ChatGPTClient, ChatGPTModel, SessionState } from "../../vendor/siwc-local/dist/index.js" with { "resolution-mode": "import" };
-import { lessonPrompt, type Message, type Mode } from "./contracts";
+import { isReasoningModel, lessonPrompt, type Message } from "./contracts";
 
 const allowed = "https://auth.openai.com";
 type AccountAction = "connect" | "cancel" | "disconnect" | "usage" | "models";
@@ -71,14 +71,15 @@ export class ChatGPTConnection {
         await shell.openExternal("https://chatgpt.com/settings/usage");
         break;
       case "models":
-        this.models = await client.listModels({ signal: AbortSignal.timeout(20000) });
+        this.models = (await client.listModels({ signal: AbortSignal.timeout(20000) }))
+          .filter(model => isReasoningModel(model.slug));
         break;
     }
     this.onState();
   }
 
   async stream(input: {
-    model: string; mode: Mode; messages: Message[]; image?: string;
+    model: string; question: Message;
     signal: AbortSignal; emit: (text: string) => void;
   }): Promise<void> {
     if (this.state.status !== "connected" || !this.state.sharing) {
@@ -87,9 +88,9 @@ export class ChatGPTConnection {
     const client = await this.client();
     await client.streamResponse({
       model: input.model,
-      input: input.messages,
-      image: input.image,
-      instructions: lessonPrompt(input.mode),
+      input: [input.question],
+      reasoningEffort: "medium",
+      instructions: lessonPrompt("deep"),
       signal: input.signal,
       onDelta: input.emit,
     });

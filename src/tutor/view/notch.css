@@ -123,3 +123,39 @@
   .notch-facts div + div { border-left: 0; }
   [data-window="notch"] .row { flex-wrap: wrap; }
 }
+
+/* A shared collar keeps the expanded panel visually attached to the collapsed control. */
+:root { --notch-signal: #a9adff; }
+:root[data-notch-accent="mint"] { --notch-signal: #81e0c6; }
+:root[data-notch-accent="amber"] { --notch-signal: #f2c981; }
+[data-window="notch"][data-notch="open"] .notch-trigger { border-radius: 0; border-bottom: 0; }
+[data-window="notch"][data-notch="open"] .app { border-top: 0; }
+.notch-indicator { background: var(--notch-signal); box-shadow: 0 0 0 3px color-mix(in srgb, var(--notch-signal), transparent 81%); }
+.notch-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.notch-actions button {
+  display: flex;
+  text-align: left;
+  align-items: center;
+  gap: 9px;
+  padding: 9px;
+  background: var(--panel);
+}
+.notch-action-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  background: var(--field);
+  color: var(--accent);
+  border-radius: 7px;
+  font-size: 14px;
+}
+.notch-actions strong, .notch-actions small { display: block; }
+.notch-actions small { margin-top: 3px; color: var(--secondary); font-size: 11px; }
+@media (max-width: 420px) { .notch-actions { grid-template-columns: 1fr; } }

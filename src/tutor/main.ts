@@ -1,9 +1,9 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, session, Tray } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, safeStorage, screen, session, Tray } from "electron";
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { object, sameBounds, validateAnnotation, type Mark } from "./contracts";
+import { effectiveProvider, makeCloudQuestion, object, sameBounds, validateAnnotation, type Mark } from "./contracts";
 import { DesktopOverlay, lockWindow, secureWindowOptions, views } from "./desktop";
 import { listModels, sampleFrame, streamDemo, streamOllama } from "./providers";
 import { cleanSettings, loadData, saveData, type Session } from "./store";
@@ -14,6 +14,14 @@ import { getTarget, takeCapture, speak, transcribe, type Capture, type ScreenTar
 const name = "Omni Tutor";
 const shortcut = "Control+Shift+Space";
 app.setName(name);
+const defaultProfile = path.join(app.getPath("appData"), name);
+const localAppData = process.env.LOCALAPPDATA;
+if (process.platform === "win32" && localAppData && path.isAbsolute(localAppData) &&
+    app.getPath("userData") === defaultProfile) {
+  const profile = path.join(localAppData, name);
+  mkdirSync(profile, { recursive: true });
+  app.setPath("userData", profile);
+}
 app.setAppUserModelId("com.squirrel.OmniTutor.OmniTutor");
 
 function handleInstaller(): boolean {
@@ -45,7 +53,11 @@ if (handleInstaller()) {
 
 function start(): void {
   const filename = path.join(app.getPath("userData"), "tutor.json");
-  const data = loadData(filename);
+  const historyCipher = {
+    decrypt: (value: string) => safeStorage.decryptString(Buffer.from(value, "base64")),
+    encrypt: (value: string) => safeStorage.encryptString(value).toString("base64"),
+  };
+  const data = loadData(filename, historyCipher);
   const newSession = (): Session => ({ id: randomUUID(), created: Date.now(), messages: [] });
   let current = data.current ?? newSession();
   let recent = data.recent;
@@ -54,6 +66,7 @@ function start(): void {
   let floating: BrowserWindow | undefined;
   let tray: Tray;
   let panelOpening = false;
+  let cloudReviewOpen = false;
   let notchOpen = false;
   let notchDisplay: number | undefined;
   let shortcutAvailable = false;
@@ -79,7 +92,9 @@ function start(): void {
     for (const window of windows()) window.webContents.send(channel, value);
   };
   const snapshot = () => ({
-    settings, chatgpt: chatgpt.state, chatgptModels: chatgpt.models, messages: current.messages, currentId: current.id, draft, status, error,
+    settings,
+    chatgpt: { status: chatgpt.state.status, sharing: chatgpt.state.sharing },
+    chatgptModels: chatgpt.models, messages: current.messages, currentId: current.id, draft, status, error,
     microphone, mark, shortcutAvailable, hasTarget: !!target, notchOpen, panelOpening,
     recent: recent.map(item => ({ id: item.id, created: item.created, title:
       item.messages.find(message => message.role === "user")?.content.slice(0, 90) ?? "Study session" })),
@@ -91,7 +106,7 @@ function start(): void {
 
   function persist(): void {
     try {
-      saveData(filename, { settings, current, recent });
+      saveData(filename, { settings, current, recent }, historyCipher);
     } catch {
       error = "Omni Tutor could not save its local settings or history.";
     }
@@ -253,14 +268,22 @@ function start(): void {
       if (action === "connect" && chatgpt.state.status === "connected" && chatgpt.state.sharing) {
         await chatgpt.action("models");
       }
+      if (action === "models" || action === "connect") {
+        if (chatgpt.models.length && !chatgpt.models.some(model => model.slug === settings.chatgptModel)) {
+          settings = { ...settings, chatgptModel: chatgpt.models[0].slug };
+          persist();
+        }
+        if (chatgpt.state.status === "connected" && chatgpt.state.sharing && !chatgpt.models.length) {
+          return "No eligible reasoning model was listed for this ChatGPT account.";
+        }
+      }
       return chatgpt.state.error?.message ?? "";
     } catch (err) {
       return chatgpt.state.error?.message ??
         (err instanceof Error && err.name === "ChatGPTError" ? err.message : "ChatGPT account action failed.");
     } finally {
       if (action === "disconnect" && chatgpt.state.status === "disconnected") {
-        settings = { ...settings, cloudConsent: false,
-          provider: settings.provider === "chatgpt" ? "demo" : settings.provider };
+        settings = { ...settings, cloudConsent: false, chatgptModel: "" };
         persist();
       }
       notify();
@@ -418,18 +441,51 @@ function start(): void {
     notify();
   });
 
-  handle("ask", async (_event, input) => {
+  handle("ask", async (event, input) => {
     if (typeof input !== "string" || input.length > 4000 || !input.trim() ||
-        generation || capturing || speechRecognition || microphone !== null) return;
+        cloudReviewOpen || generation || capturing || speechRecognition || microphone !== null) return false;
+    const provider = effectiveProvider(settings);
+    const turnSettings = settings;
+    let cloudQuestion;
+    if (provider === "chatgpt") {
+      if (chatgpt.state.status !== "connected" || !chatgpt.state.sharing) {
+        error = "Connect your ChatGPT account in Settings to use Deep learning.";
+      } else if (!chatgpt.models.some(model => model.slug === turnSettings.chatgptModel)) {
+        error = "Refresh the ChatGPT reasoning model list in Settings.";
+      } else error = "";
+      if (error) { notify(); return false; }
+      const owner = BrowserWindow.fromWebContents(event.sender);
+      if (!owner?.isVisible()) return false;
+      cloudReviewOpen = true;
+      try {
+        const confirmation = await dialog.showMessageBox(owner, {
+          type: "question",
+          title: "Omni Tutor",
+          message: "Send this question to ChatGPT?",
+          detail: "Only the text below goes to OpenAI. Remove private details before sending.\n\n" + input.trim(),
+          buttons: ["Go back", "Send to ChatGPT"],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        });
+        cloudQuestion = makeCloudQuestion(input, confirmation.response === 1)?.[0];
+      } finally {
+        cloudReviewOpen = false;
+      }
+      if (!cloudQuestion || settings !== turnSettings || owner.isDestroyed() || !owner.isVisible() ||
+          !chatgpt.state.sharing || chatgpt.state.status !== "connected" ||
+          !chatgpt.models.some(model => model.slug === turnSettings.chatgptModel) ||
+          generation || capturing || speechRecognition || microphone !== null) return false;
+    }
     const controller = new AbortController();
     generation = controller;
     const signal = controller.signal;
     const timeout = setTimeout(() => controller.abort("timeout"), 150_000);
-    const frame = attachmentAvailable && capture && Date.now() - capture.capturedAt < 120_000 ? capture : null;
+    const frame = provider !== "chatgpt" && attachmentAvailable && capture &&
+      Date.now() - capture.capturedAt < 120_000 ? capture : null;
     if (frame) attachmentAvailable = false;
-    const mode = settings.provider;
     const question = input.trim();
-    const frameForMarks = frame ?? (mode === "demo" ? { ...sampleFrame, capturedAt: Date.now() } : null);
+    const frameForMarks = frame ?? (provider === "demo" ? { ...sampleFrame, capturedAt: Date.now() } : null);
     const exchange = [...current.messages.slice(-14), { role: "user" as const, content: question }];
     current.messages = [...current.messages, exchange.at(-1)!].slice(-59);
     draft = "";
@@ -476,24 +532,20 @@ function start(): void {
         const accepted = validateAnnotation(input, frameForMarks);
         if (!accepted) return;
         proposals.current = accepted;
-        if (mode === "demo" && !frame) { mark = accepted; notify(); }
+        if (provider === "demo" && !frame) { mark = accepted; notify(); }
       },
     };
     try {
-      if (mode === "demo") await streamDemo(turn);
-      else if (mode === "chatgpt") {
-        if (!settings.cloudConsent) throw Error("Allow ChatGPT requests in Settings before sending a question.");
-        if (!settings.chatgptModel || !chatgpt.models.some(model => model.slug === settings.chatgptModel)) {
-          throw Error("Refresh and choose an eligible ChatGPT model in Settings.");
-        }
-        await chatgpt.stream({ ...turn, model: settings.chatgptModel });
+      if (provider === "demo") await streamDemo(turn);
+      else if (provider === "chatgpt" && cloudQuestion) {
+        await chatgpt.stream({ model: turnSettings.chatgptModel, question: cloudQuestion, signal, emit });
       } else {
         await streamOllama(turn);
         if (!draft.trim() && proposals.current) await streamOllama({ ...turn, mark: undefined });
       }
       if (!draft.trim()) throw Error("The model returned no explanation. Try a different question or model.");
       candidate = proposals.current;
-      if (candidate && mode === "ollama" && frame && capture === frame && validateAnnotation(candidate, frame)) {
+      if (candidate && provider === "ollama" && frame && capture === frame && validateAnnotation(candidate, frame)) {
         mark = candidate;
         notify();
       }

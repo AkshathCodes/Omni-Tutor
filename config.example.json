@@ -9,7 +9,8 @@
     "model": "qwen3.5:4b",
     "fastModel": "qwen3.5:0.8b",
     "chatgptModel": "",
-    "cloudConsent": false
+    "cloudConsent": false,
+    "notchAccent": "iris"
   },
   "recent": []
 }

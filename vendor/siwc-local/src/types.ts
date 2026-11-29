@@ -1,4 +1,4 @@
-// Omni Tutor change: add an optional JPEG input to the Responses adapter.
+// Omni Tutor change: request medium reasoning effort from an eligible plan model.
 export interface SessionIdentity {
   name?: string;
   email?: string;
@@ -77,7 +77,7 @@ export interface StreamResponseOptions {
   model: string;
   input: string | ResponseInputMessage[];
   instructions?: string;
-  image?: string;
+  reasoningEffort?: "medium";
   signal?: AbortSignal;
   onDelta?: (delta: string) => void;
 }

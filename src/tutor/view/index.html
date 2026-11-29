@@ -15,7 +15,7 @@
 <a class="skip" href="#question">Skip to tutor</a>
 <div class="notch" id="notch" hidden>
   <button type="button" id="notch-toggle" class="notch-trigger" aria-expanded="false" aria-controls="notch-dashboard">
-    <img src="badge.png" alt=""><span>Omni Tutor</span><span id="notch-indicator" class="notch-indicator" aria-hidden="true"></span>
+    <img src="badge.png" alt=""><span id="notch-label">Omni Tutor</span><span id="notch-indicator" class="notch-indicator" aria-hidden="true"></span>
   </button>
 </div>
 <div class="app" id="notch-dashboard">
@@ -47,6 +47,10 @@
         <div class="notch-hero">
           <div><h1>Study dashboard</h1><p id="notch-summary">Ask about a diagram, an equation, or a line of code.</p></div>
           <button type="button" class="primary" id="notch-start">Ask the tutor <span aria-hidden="true">↗</span></button>
+        </div>
+        <div class="notch-actions" aria-label="Study actions">
+          <button type="button" id="notch-screen"><span class="notch-action-icon" aria-hidden="true">▣</span><span><strong>Ask with a screenshot</strong><small>Open local screen capture</small></span></button>
+          <button type="button" id="notch-reason"><span class="notch-action-icon" aria-hidden="true">◈</span><span><strong>Deep learning</strong><small id="notch-reason-detail">Connect your ChatGPT plan</small></span></button>
         </div>
         <dl class="notch-facts">
           <div><dt>Tutor</dt><dd id="notch-provider">Offline demo</dd></div>
@@ -98,7 +102,7 @@
               <div class="display-row"><select id="display-select"></select><button type="button" id="capture-display">Capture</button></div>
             </div>
             <footer class="conversation-foot"><span id="turn-label">Offline demo · Deep learning</span><button type="button" class="quiet" id="change-mode">Change mode</button></footer>
-            <div id="modes" class="capture-selector" hidden><label for="inline-mode">Response depth</label><select id="inline-mode"><option value="deep">Deep learning</option><option value="fast">Fast</option></select><label for="inline-provider">Provider</label><select id="inline-provider"><option value="demo">Offline demo</option><option value="ollama">Ollama · local</option><option value="chatgpt">ChatGPT plan</option></select></div>
+            <div id="modes" class="capture-selector" hidden><label for="inline-mode">Response depth</label><select id="inline-mode"><option value="deep">Deep learning</option><option value="fast">Fast</option></select><label for="inline-provider">Provider</label><select id="inline-provider"><option value="demo">Offline demo</option><option value="ollama">Ollama · local</option></select></div>
           </section>
         </div>
       </section>
@@ -110,25 +114,26 @@
         <div class="intro"><h1>Make it yours</h1><p>Set your tutor, voice, appearance, and privacy preferences.</p></div>
         <div class="settings-block">
           <h2>Tutoring</h2>
-          <label class="row"><span>Provider <small>Offline demo or a model running on this computer.</small></span><select id="provider"><option value="demo">Offline demo</option><option value="ollama">Ollama · local</option><option value="chatgpt">ChatGPT plan</option></select></label>
+          <label class="row"><span>Local provider <small>Use the offline demo or a model running on this computer.</small></span><select id="provider"><option value="demo">Offline demo</option><option value="ollama">Ollama · local</option></select></label>
           <label class="row"><span>Response depth <small>Start with a quick explanation or work through the reasoning.</small></span><select id="mode"><option value="deep">Deep learning</option><option value="fast">Fast</option></select></label>
           <div class="row"><label for="model">Ollama model for Deep learning <small id="model-status">Discover the models already installed on this device.</small></label><div class="display-row"><select id="model"></select><button type="button" id="refresh-models">Refresh</button></div></div>
           <label class="row"><span>Ollama model for Fast mode</span><select id="fastModel"></select></label>
           <label class="row"><span>Speak responses <small>Uses the default installed Windows voice.</small></span><input type="checkbox" id="speak"></label>
         </div>
         <div class="settings-block">
-          <h2>ChatGPT plan</h2>
+          <h2>ChatGPT reasoning</h2>
           <div class="row"><div><span id="account-state">Disconnected</span><small>No Platform API key is used.</small></div><div class="display-row">
             <button type="button" id="connect-chatgpt">Continue with ChatGPT</button><button type="button" id="cancel-chatgpt" hidden>Cancel</button>
             <button type="button" id="disconnect-chatgpt" hidden>Disconnect</button><button type="button" id="usage-chatgpt" hidden>Manage usage</button>
           </div></div>
           <p id="account-feedback" class="notice" role="status" hidden></p>
-          <div class="row"><label for="chatgptModel">Eligible model</label><div class="display-row"><select id="chatgptModel"></select><button type="button" id="refresh-chatgpt">Refresh</button></div></div>
-          <label class="row"><span>Allow ChatGPT requests <small>Sends the relevant conversation and any attached screenshot to OpenAI. Uses your plan allowance or available credits.</small></span><input type="checkbox" id="cloudConsent"></label>
+          <div class="row"><label for="chatgptModel">Reasoning model from your plan</label><div class="display-row"><select id="chatgptModel"></select><button type="button" id="refresh-chatgpt">Refresh</button></div></div>
+          <label class="row"><span>Use my ChatGPT plan for Deep learning <small>Review each question before sending. Screenshots and earlier turns stay on this device. Uses your plan allowance or available credits.</small></span><input type="checkbox" id="cloudConsent"></label>
         </div>
         <div class="settings-block">
           <h2>Appearance and privacy</h2>
           <label class="row"><span>Theme</span><select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Use system</option></select></label>
+          <label class="row"><span>Notch accent</span><select id="notchAccent"><option value="iris">Iris</option><option value="mint">Mint</option><option value="amber">Amber</option></select></label>
           <label class="row"><span>Reduce motion</span><input type="checkbox" id="reducedMotion"></label>
           <label class="row"><span>Save conversation history <small>Stores text locally. Turning it off removes saved history from disk.</small></span><input type="checkbox" id="remember"></label>
           <div class="row"><span>Show companion</span><kbd id="settings-hotkey">Ctrl + Shift + Space</kbd></div>

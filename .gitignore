@@ -30,3 +30,10 @@ Desktop.ini
 # Local Whisper binaries & models (downloaded separately, see docs/voice-and-tts.md)
 bin/
 models/
+
+# Private Omni Tutor runtime files
+.local/
+tutor.json
+tutor.json.tmp
+chatgpt-auth.json
+chatgpt-host.json

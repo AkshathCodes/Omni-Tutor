@@ -1,6 +1,6 @@
 {
   "name": "omni-tutor",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A local-first screen-aware Windows learning companion.",
   "main": "dist/tutor/main.js",
   "scripts": {
@@ -10,8 +10,9 @@
     "build": "npm run compile && electron-forge make",
     "package": "npm run compile && electron-forge package",
     "make": "npm run build",
-    "test": "npm run compile && node --test tests/tutor-contract.test.cjs tests/chatgpt-adapter.test.mjs tests/notch.test.cjs",
-    "typecheck": "tsc -p vendor/siwc-local && tsc --noEmit"
+    "test": "npm run compile && node --test tests/tutor-contract.test.cjs tests/chatgpt-adapter.test.mjs tests/notch.test.cjs tests/privacy-routing.test.cjs",
+    "typecheck": "tsc -p vendor/siwc-local && tsc --noEmit",
+    "audit:privacy": "node scripts/audit-public.cjs"
   },
   "author": "Omni Tutor contributors",
   "license": "MIT",

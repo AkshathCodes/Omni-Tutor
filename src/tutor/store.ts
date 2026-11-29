@@ -3,16 +3,19 @@ import { defaultSettings, isModel, object, type Message, type Settings } from ".
 
 export type Session = { id: string; created: number; messages: Message[] };
 export type Data = { settings: Settings; recent: Session[]; current?: Session };
+type HistoryCipher = { encrypt(value: string): string; decrypt(value: string): string };
 
 export function cleanSettings(input: unknown, previous = defaultSettings): Settings {
-  const { theme, provider, mode, model, remember, speak, reducedMotion, fastModel, chatgptModel, cloudConsent } = object(input);
+  const { theme, provider, mode, model, remember, speak, reducedMotion, fastModel, chatgptModel, cloudConsent, notchAccent } = object(input);
   return {
     theme: theme === "light" || theme === "dark" || theme === "system" ? theme : previous.theme,
-    provider: provider === "demo" || provider === "ollama" || provider === "chatgpt" ? provider : previous.provider,
+    provider: provider === "demo" || provider === "ollama" ? provider : previous.provider,
     mode: mode === "fast" || mode === "deep" ? mode : previous.mode,
     model: isModel(model) ? model : previous.model,
     fastModel: isModel(fastModel) ? fastModel : previous.fastModel,
     chatgptModel: isModel(chatgptModel) ? chatgptModel : previous.chatgptModel,
+    notchAccent: notchAccent === "iris" || notchAccent === "mint" || notchAccent === "amber"
+      ? notchAccent : previous.notchAccent,
     cloudConsent: typeof cloudConsent === "boolean" ? cloudConsent : previous.cloudConsent,
     speak: typeof speak === "boolean" ? speak : previous.speak,
     remember: typeof remember === "boolean" ? remember : previous.remember,
@@ -33,11 +36,13 @@ function cleanSession(value: unknown): Session | undefined {
   };
 }
 
-export function loadData(filename: string): Data {
+export function loadData(filename: string, cipher: HistoryCipher): Data {
   try {
-    const { settings: input, recent, current } = object(JSON.parse(readFileSync(filename, "utf8")));
-    const settings = cleanSettings(input);
+    const saved = object(JSON.parse(readFileSync(filename, "utf8")));
+    const settings = cleanSettings(saved.settings);
     if (!settings.remember) return { settings, recent: [] };
+    const { recent, current } = typeof saved.history === "string"
+      ? object(JSON.parse(cipher.decrypt(saved.history))) : saved;
     return { settings, current: cleanSession(current),
       recent: Array.isArray(recent) ? recent.slice(0, 24).flatMap(value => cleanSession(value) ?? []) : [] };
   } catch {
@@ -45,8 +50,10 @@ export function loadData(filename: string): Data {
   }
 }
 
-export function saveData(filename: string, data: Data): void {
-  const saved = data.settings.remember ? data : { settings: data.settings, recent: [] };
+export function saveData(filename: string, data: Data, cipher: HistoryCipher): void {
+  const saved = data.settings.remember
+    ? { settings: data.settings, history: cipher.encrypt(JSON.stringify({ recent: data.recent, current: data.current })) }
+    : { settings: data.settings, recent: [] };
   const staging = filename + ".tmp";
   writeFileSync(staging, JSON.stringify(saved), { mode: 0o600 });
   renameSync(staging, filename);

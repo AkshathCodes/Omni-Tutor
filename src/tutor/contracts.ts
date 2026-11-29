@@ -23,18 +23,37 @@ export type Settings = {
   reducedMotion: boolean;
   remember: boolean;
   speak: boolean;
-  provider: Provider;
+  provider: Exclude<Provider, "chatgpt">;
   mode: Mode;
   model: string;
   fastModel: string;
   chatgptModel: string;
   cloudConsent: boolean;
+  notchAccent: "iris" | "mint" | "amber";
 };
 
 export const defaultSettings: Settings = {
   theme: "dark", reducedMotion: false, remember: false, speak: false,
   provider: "demo", mode: "deep", model: "qwen3.5:4b", fastModel: "qwen3.5:0.8b", chatgptModel: "", cloudConsent: false,
+  notchAccent: "iris",
 };
+
+export function effectiveProvider(settings: Pick<Settings, "mode" | "provider" | "cloudConsent">): Provider {
+  return settings.mode === "deep" && settings.cloudConsent ? "chatgpt" : settings.provider;
+}
+
+/** Filter the signed-in account catalog to documented reasoning model families. */
+export function isReasoningModel(slug: string): boolean {
+  return isModel(slug) && /^(?:gpt-[56](?:[.-]|$)|o[134](?:-|$))/i.test(slug) &&
+    !/(?:^|[.-])(?:chat|instant|image|audio|transcribe|moderation)(?:[.-]|$)/i.test(slug);
+}
+
+export function makeCloudQuestion(text: string, approved: unknown): Message[] | null {
+  const question = text.trim();
+  return approved === true && question && question.length <= 4_000
+    ? [{ role: "user", content: question }]
+    : null;
+}
 
 export function object(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)

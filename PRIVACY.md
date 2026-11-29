@@ -1,41 +1,20 @@
 # Privacy
 
-Omni Tutor opens in the offline demo. The demo uses synthetic teaching examples and makes no
-model requests. The app has no telemetry, subscription purchase flow, automatic updates, or paid
-fallback.
+Omni Tutor opens with an offline demo. It has no telemetry, Platform API key setup, automatic updates, or paid fallback.
 
 ## Screen and microphone
 
-- The shortcut identifies a Windows window. Actual capture requires selecting **Capture study
-  window** or a display and **Capture**. A successfully captured frame appears in the preview.
-- A screenshot can attach to one question. The local preview expires after two minutes. Dismiss
-  the companion or choose **Remove** to clear it earlier. **Point on desktop** is a separate
-  action that rechecks the same source locally against the original frame before placing a mark.
-- Screenshots are held in memory. The application requests protection for its own windows on
-  supported Windows versions. Exclusions for other applications and region capture are pending.
-- The microphone requires the **Mic** control. Each recording is capped at 30 seconds. Raw audio
-  is sent only to the local Windows speech process in memory. The user can review the generated
-  question before sending. **Stop**, dismissal or window close revokes app microphone access.
+- Capture begins when you choose a study window or explicitly select a display. Screenshots stay in memory for at most two minutes. An attachment can be used for one local turn. Remove the preview or collapse the notch to clear it.
+- **Point on desktop** rechecks the selected source before drawing a mark. Windows may prevent capture of some protected or accelerated surfaces.
+- **Mic** records up to 30 seconds and passes audio to the installed Windows speech recognizer in memory. You can edit the resulting text. Stop, collapse, or close revokes the app microphone grant.
 
 ## Provider data
 
-- Ollama requests are made to `127.0.0.1:11434`. The app checks model metadata for installed GGUF
-  weights and rejects remote tags and aliases before sending questions. The loopback server still
-  runs as a separate process. [Ollama local and cloud modes](https://docs.ollama.com/cloud)
-- Selecting ChatGPT plan and enabling **Allow ChatGPT requests** lets a submitted turn send the
-  question, recent text context, and an attached screenshot to OpenAI. The app uses the OAuth
-  workspace the user approves and requests `store: false`. Model and plan availability come from
-  OpenAI, including any available credits. A quota or connection error is surfaced without routing
-  to another provider. [OpenAI plan usage and limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
-- ChatGPT tokens are protected by Windows DPAPI through Electron safeStorage and kept outside
-  the renderer. **Disconnect** removes local tokens and attempts authorization revocation.
-  Manage remote grants and allowances through the ChatGPT account.
+- The offline demo makes no model requests. Ollama runs as a separate local process at `127.0.0.1:11434`. The app checks for installed GGUF weights and rejects remote tags and aliases before dispatching a question. [Ollama cloud documentation](https://docs.ollama.com/cloud)
+- ChatGPT sign-in opens the official browser OAuth flow. The flow exchanges authorization data with OpenAI and uses an opaque installation ID. The account identity and tokens are stored on this device. The app keeps the identity out of its renderer and omits the stored email from browser sign-in links.
+- When you enable your plan for **Deep learning**, each question requires confirmation in a Windows dialog. The inference request sends the confirmed question text, fixed tutor instructions, the selected model and its reasoning setting with `store: false`. It contains no screenshots, microphone audio, earlier turns, or inherited SDK headers. Review the question before sending because details you type into it will be sent to OpenAI. [ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
+- **Disconnect** removes local tokens and attempts remote revocation. The SDK may retain an encrypted account registration and a separate random installation ID locally for reconnection. ChatGPT determines model eligibility and whether an approved request uses plan allowance or available credits.
 
 ## Local storage
 
-Conversation saving is off on first launch. When enabled, the app stores conversation text and
-preferences in the Windows Electron user-data folder, typically
-`%APPDATA%\Omni Tutor\tutor.json`. That file contains ordinary local text, settings and no
-provider tokens. A separate `chatgpt` subfolder holds the encrypted connection. Turning off history
-rewrites the app's history file without saved conversations. **Sessions** can delete current or
-archived conversations. Windows or external backups may hold older file versions.
+On Windows, the default profile is `%LOCALAPPDATA%\Omni Tutor`. ChatGPT credentials and optional saved conversation history use Windows DPAPI. History saving is off by default. Turning it off rewrites the app's history file without the saved messages. **Sessions** can delete individual or all saved conversations. The app has no data sync or upload to GitHub.

@@ -1,4 +1,4 @@
-// Omni Tutor change: attach one validated JPEG to the final user message.
+// Omni Tutor changes: add reasoning effort and restrict outbound request headers.
 import OpenAI from "openai";
 import { apiError, ChatGPTError, isObject } from "./errors.js";
 import type { StreamResponseOptions } from "./types.js";
@@ -15,14 +15,9 @@ export async function streamResponse(
     throw new ChatGPTError("invalid_request", "Use text messages with user, assistant, or developer roles. Put system guidance in instructions.");
   }
 
-  const image = options.image;
-  if (image !== undefined && (input.at(-1)?.role !== "user" || image.length > 3_000_000 ||
-      !/^[A-Za-z0-9+/]+={0,2}$/.test(image))) {
-    throw new ChatGPTError("invalid_request", "The attached screenshot is invalid.");
-  }
-
   // The DevKit supplies the selected ChatGPT account's refreshed OAuth token.
   // Leave org/project unset; they are not placeholders for a Platform API account.
+  const endpoint = "https://api.openai.com/v1/responses";
   const client = new OpenAI({
     apiKey: accessToken,
     baseURL: "https://api.openai.com/v1",
@@ -32,13 +27,19 @@ export async function streamResponse(
     logLevel: "warn",
     // Report ChatGPT sharing-limit errors immediately instead of retrying HTTP 429s.
     maxRetries: 0,
-    // A redirect can forward the clipboard body to another origin.
-    fetchOptions: { redirect: "error" },
-    // Also prevent OPENAI_CUSTOM_HEADERS from replacing this account's credentials or tenant.
-    defaultHeaders: {
-      authorization: `Bearer ${accessToken}`,
-      "openai-organization": null,
-      "openai-project": null,
+    // Discard inherited custom headers, including arbitrary environment values.
+    fetch: async (destination, init) => {
+      const url = destination instanceof Request ? destination.url : String(destination);
+      if (url !== endpoint) throw new Error("Unexpected ChatGPT request destination.");
+      return globalThis.fetch(url, {
+        ...init,
+        redirect: "error",
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          "content-type": "application/json",
+          accept: "text/event-stream",
+        },
+      });
     },
   });
   // The SDK's timeout ends at headers; keep the existing deadline on the body too.
@@ -47,10 +48,8 @@ export async function streamResponse(
   try {
     const result = await client.responses.create({
       model: options.model,
-      input: input.map((message, index) => ({ role: message.role, content: image && index === input.length - 1
-        ? [{ type: "input_text" as const, text: message.content },
-           { type: "input_image" as const, image_url: "data:image/jpeg;base64," + image, detail: "auto" as const }]
-        : message.content })),
+      input: input.map((message) => ({ role: message.role, content: message.content })),
+      ...(options.reasoningEffort ? { reasoning: { effort: options.reasoningEffort } } : {}),
       ...(options.instructions !== undefined ? { instructions: options.instructions } : {}),
       store: false,
       stream: true,
