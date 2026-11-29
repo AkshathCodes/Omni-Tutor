@@ -1,0 +1,94 @@
+// Native targeted-capture test using a synthetic window. No full-display capture.
+const assert = require('node:assert/strict');
+const Module = require('node:module');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: wait } = require('node:timers/promises');
+
+const load = Module._load;
+Module._load = function (specifier, ...args) {
+  return specifier === 'electron' ? { screen: {
+    screenToDipRect: (_window, rect) => rect,
+    getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 3840, height: 2160 } }],
+  } } : load.call(this, specifier, ...args);
+};
+const { getTarget, takeCapture } = require('../dist/tutor/windows');
+Module._load = load;
+
+const fixture = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$form = [Windows.Forms.Form]::new()
+$form.Text = 'Omni Tutor Capture Fixture'
+$form.StartPosition = [Windows.Forms.FormStartPosition]::Manual
+$form.Location = [Drawing.Point]::new(190, 170)
+$form.Size = [Drawing.Size]::new(620, 410)
+$form.BackColor = [Drawing.Color]::MidnightBlue
+$form.ShowInTaskbar = $false
+$panel = [Windows.Forms.Panel]::new()
+$panel.Dock = [Windows.Forms.DockStyle]::Left
+$panel.Width = 210
+$panel.BackColor = [Drawing.Color]::Thistle
+$form.Controls.Add($panel)
+$form.add_Shown({ [IO.File]::WriteAllText($env:OMNI_CAPTURE_READY,$form.Handle.ToInt64().ToString()) })
+[Windows.Forms.Application]::Run($form)
+`;
+
+async function verify() {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'omni-capture-test-'));
+  const ready = path.join(directory, 'ready.txt');
+  const executable = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const child = spawn(executable, ['-NoProfile', '-NonInteractive', '-EncodedCommand',
+    Buffer.from(fixture, 'utf16le').toString('base64')], {
+    windowsHide: true, env: { ...process.env, OMNI_CAPTURE_READY: ready }, stdio: 'ignore',
+  });
+  try {
+    let handle;
+    for (let attempt = 0; attempt < 80 && !handle; attempt++) {
+      handle = await fs.readFile(ready, 'utf8').catch(() => '');
+      if (!handle) await wait(75);
+    }
+    assert.match(handle || '', /^\d+$/);
+    const target = await getTarget(AbortSignal.timeout(7000), handle);
+    assert.equal(target?.handle, handle);
+    assert.equal(target?.owner, child.pid);
+    const shot = await takeCapture({ kind: 'window', target }, AbortSignal.timeout(11500));
+    assert.equal(shot.name, 'Omni Tutor Capture Fixture');
+    assert.equal(shot.size.width, target.physical.width);
+    assert.equal(shot.size.height, target.physical.height);
+    assert.equal(Buffer.from(shot.jpeg, 'base64').readUInt16BE(0), 0xffd8);
+    assert.match(shot.fingerprint, /^[a-f0-9]{64}$/);
+    await assert.rejects(takeCapture({ kind: 'window', target: { ...target, owner: 1 } },
+      AbortSignal.timeout(11500)), /could not capture/i);
+    if (process.env.OMNI_TEST_VISION === '1') {
+      const { streamOllama } = require('../dist/tutor/providers');
+      let answer = '';
+      await streamOllama({
+        model: 'qwen3.5:0.8b', mode: 'fast', image: shot.jpeg,
+        messages: [{ role: 'user', content: 'What two main colors fill the large plain areas in this screenshot? Answer with just the colors.' }],
+        signal: AbortSignal.timeout(90000), emit: chunk => { answer += chunk; },
+      });
+      assert.match(answer, /(?:purpl|thistle|lavender|lilac|violet)/i);
+      assert.match(answer, /(?:blue|navy)/i);
+      console.log('PASS local vision described the synthetic capture:', answer.trim().slice(0, 180));
+    }
+    console.log('PASS Windows captured the exact synthetic window (' + shot.size.width + ' × ' + shot.size.height +
+      ') and rejected a mismatched process ID.');
+  } finally {
+    const exited = new Promise(resolve => child.once('exit', resolve));
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill();
+      await exited;
+    }
+    await fs.unlink(ready).catch(() => {});
+    await fs.rmdir(directory);
+  }
+}
+
+verify().catch(error => {
+  console.error(error.cause?.stderr?.trim() || error.stderr?.trim() || error.message);
+  process.exitCode = 1;
+});

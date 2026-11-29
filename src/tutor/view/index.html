@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'">
+<title>Omni Tutor</title>
+<link rel="icon" href="badge.png">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="notch.css">
+<script src="diagram.js" defer></script>
+<script src="renderer.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#question">Skip to tutor</a>
+<div class="notch" id="notch" hidden>
+  <button type="button" id="notch-toggle" class="notch-trigger" aria-expanded="false" aria-controls="notch-dashboard">
+    <img src="badge.png" alt=""><span>Omni Tutor</span><span id="notch-indicator" class="notch-indicator" aria-hidden="true"></span>
+  </button>
+</div>
+<div class="app" id="notch-dashboard">
+  <aside id="sidebar" aria-label="Navigation">
+    <div class="brand"><img src="badge.png" alt=""><span>Omni<span class="brand-lite"> Tutor</span></span></div>
+    <nav>
+      <button type="button" class="nav active" data-page="tutor" aria-current="page"><span aria-hidden="true">◈</span>Tutor</button>
+      <button type="button" class="nav" data-page="sessions"><span aria-hidden="true">◷</span>Sessions</button>
+      <button type="button" class="nav" data-page="settings"><span aria-hidden="true">⚙</span>Settings</button>
+    </nav>
+    <div class="sidebar-bottom">
+      <span><span class="dot"></span> Local by default</span>
+      <button type="button" id="open-float">Open companion <kbd>Ctrl Shift Space</kbd></button>
+    </div>
+  </aside>
+  <main>
+    <header class="top"><span>Study desk</span><div class="top-actions"><button type="button" id="source-toggle"><span class="dot"></span><span id="provider-indicator">Offline demo</span></button><button type="button" id="new-session" data-new-session>＋ New session</button></div></header>
+    <header class="notch-bar">
+      <nav aria-label="Notch dashboard">
+        <button type="button" data-page="overview">Overview</button>
+        <button type="button" data-page="tutor">Tutor</button>
+        <button type="button" data-page="sessions">Sessions</button>
+        <button type="button" data-page="settings">Settings</button>
+      </nav>
+      <button type="button" id="expand" aria-label="Open workspace" title="Open workspace">↗</button>
+    </header>
+    <div class="pages">
+      <section id="overview-page" class="page notch-overview" hidden>
+        <div class="notch-hero">
+          <div><h1>Study dashboard</h1><p id="notch-summary">Ask about a diagram, an equation, or a line of code.</p></div>
+          <button type="button" class="primary" id="notch-start">Ask the tutor <span aria-hidden="true">↗</span></button>
+        </div>
+        <dl class="notch-facts">
+          <div><dt>Tutor</dt><dd id="notch-provider">Offline demo</dd></div>
+          <div><dt>Screen context</dt><dd id="notch-context">No screenshot attached</dd></div>
+          <div><dt>History</dt><dd id="notch-history">This run only</dd></div>
+        </dl>
+        <section class="notch-recent" aria-labelledby="notch-recent-title"><header><h2 id="notch-recent-title">Recent sessions</h2><button type="button" class="quiet" id="notch-new-session" data-new-session>＋ New session</button></header><div id="notch-recents"></div></section>
+      </section>
+      <section id="tutor-page" class="page">
+        <div class="intro"><h1>Study with your screen</h1><p>Ask about an equation, a diagram, or the line of code in front of you.</p></div>
+        <div class="desk">
+          <section class="material" aria-labelledby="material-title">
+            <div class="panel-heading"><div><span class="panel-kicker">Your context</span><h2 id="material-title">Force components</h2></div><span class="example-chip" id="material-type">Sample lesson</span></div>
+            <div class="artboard" id="artboard">
+              <canvas id="diagram" width="1000" height="550" aria-label="Force vector pointing up and right, with horizontal and vertical components. Theta is measured from the horizontal.">A force vector makes angle theta with the horizontal.</canvas>
+              <img id="capture-preview" alt="Preview of the shared study surface" hidden>
+              <div id="preview-mark" hidden><span id="preview-label"></span></div>
+            </div>
+            <div class="material-foot"><span id="material-detail">Mechanics · Vectors</span><div class="display-row"><button type="button" class="quiet" id="desktop-mark" hidden>Point on desktop</button><button type="button" class="quiet" id="clear-capture" hidden>Remove screenshot</button></div></div>
+            <div class="examples">
+              <h3>Try a question</h3>
+              <button type="button" class="example" data-question="Why does the vertical component use sine?">Why does the vertical component use sine?<span aria-hidden="true">↗</span></button>
+              <button type="button" class="example" data-question="Why is this LC-3 instruction BRzp instead of BRp?">Why use BRzp instead of BRp?<span aria-hidden="true">↗</span></button>
+              <button type="button" class="example" data-question="How do recursive calls use stack frames?">What happens on the stack in recursion?<span aria-hidden="true">↗</span></button>
+            </div>
+          </section>
+          <section class="conversation" aria-labelledby="conversation-title">
+            <div class="panel-heading"><div><span class="panel-kicker">Tutor</span><h2 id="conversation-title">Conversation</h2></div><span class="status" id="status" role="status"><span class="dot"></span><span id="status-text">Ready</span></span></div>
+            <div id="transcript" class="transcript" aria-label="Conversation transcript" tabindex="0">
+              <div class="welcome"><img src="badge.png" alt=""><div><strong>What are you working on?</strong><p>Start with the part that feels unclear.</p></div></div>
+            </div>
+            <p id="error" class="notice" role="alert" hidden></p>
+            <div id="shared-context" class="shared-context" hidden><span id="shared-name"></span><button type="button" class="quiet" id="float-clear">Remove</button></div>
+            <form id="compose">
+              <label class="sr-only" for="question">Your question</label>
+              <textarea id="question" placeholder="Ask a question…" rows="2" maxlength="4000" required></textarea>
+              <div class="compose-actions">
+                <button type="button" class="tool" id="record" aria-pressed="false"><span aria-hidden="true">◉</span><span id="record-label">Mic</span></button>
+                <button type="button" class="tool" id="screen-button" aria-expanded="false"><span aria-hidden="true">▣</span> Screen</button>
+                <div class="spacer"></div>
+                <button type="button" class="stop" id="stop" hidden>Stop</button>
+                <button type="submit" class="primary" id="send">Ask <span aria-hidden="true">↗</span></button>
+              </div>
+              <div class="wave" id="wave" aria-hidden="true" hidden><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            </form>
+            <div class="capture-selector" id="capture-options" hidden>
+              <button type="button" id="capture-window">Capture study window</button>
+              <label for="display-select">Share a whole display</label>
+              <div class="display-row"><select id="display-select"></select><button type="button" id="capture-display">Capture</button></div>
+            </div>
+            <footer class="conversation-foot"><span id="turn-label">Offline demo · Deep learning</span><button type="button" class="quiet" id="change-mode">Change mode</button></footer>
+            <div id="modes" class="capture-selector" hidden><label for="inline-mode">Response depth</label><select id="inline-mode"><option value="deep">Deep learning</option><option value="fast">Fast</option></select><label for="inline-provider">Provider</label><select id="inline-provider"><option value="demo">Offline demo</option><option value="ollama">Ollama · local</option><option value="chatgpt">ChatGPT plan</option></select></div>
+          </section>
+        </div>
+      </section>
+      <section id="sessions-page" class="page" hidden>
+        <div class="intro"><h1>Study sessions</h1><p>Pick up an earlier conversation or clear your history.</p></div>
+        <div class="settings-block"><div class="row"><div><h2>Conversation history</h2><p id="history-status"></p></div><button class="danger" id="delete-all" type="button">Delete history</button></div><div id="session-list"></div></div>
+      </section>
+      <section id="settings-page" class="page" hidden>
+        <div class="intro"><h1>Make it yours</h1><p>Set your tutor, voice, appearance, and privacy preferences.</p></div>
+        <div class="settings-block">
+          <h2>Tutoring</h2>
+          <label class="row"><span>Provider <small>Offline demo or a model running on this computer.</small></span><select id="provider"><option value="demo">Offline demo</option><option value="ollama">Ollama · local</option><option value="chatgpt">ChatGPT plan</option></select></label>
+          <label class="row"><span>Response depth <small>Start with a quick explanation or work through the reasoning.</small></span><select id="mode"><option value="deep">Deep learning</option><option value="fast">Fast</option></select></label>
+          <div class="row"><label for="model">Ollama model for Deep learning <small id="model-status">Discover the models already installed on this device.</small></label><div class="display-row"><select id="model"></select><button type="button" id="refresh-models">Refresh</button></div></div>
+          <label class="row"><span>Ollama model for Fast mode</span><select id="fastModel"></select></label>
+          <label class="row"><span>Speak responses <small>Uses the default installed Windows voice.</small></span><input type="checkbox" id="speak"></label>
+        </div>
+        <div class="settings-block">
+          <h2>ChatGPT plan</h2>
+          <div class="row"><div><span id="account-state">Disconnected</span><small>No Platform API key is used.</small></div><div class="display-row">
+            <button type="button" id="connect-chatgpt">Continue with ChatGPT</button><button type="button" id="cancel-chatgpt" hidden>Cancel</button>
+            <button type="button" id="disconnect-chatgpt" hidden>Disconnect</button><button type="button" id="usage-chatgpt" hidden>Manage usage</button>
+          </div></div>
+          <p id="account-feedback" class="notice" role="status" hidden></p>
+          <div class="row"><label for="chatgptModel">Eligible model</label><div class="display-row"><select id="chatgptModel"></select><button type="button" id="refresh-chatgpt">Refresh</button></div></div>
+          <label class="row"><span>Allow ChatGPT requests <small>Sends the relevant conversation and any attached screenshot to OpenAI. Uses your plan allowance or available credits.</small></span><input type="checkbox" id="cloudConsent"></label>
+        </div>
+        <div class="settings-block">
+          <h2>Appearance and privacy</h2>
+          <label class="row"><span>Theme</span><select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Use system</option></select></label>
+          <label class="row"><span>Reduce motion</span><input type="checkbox" id="reducedMotion"></label>
+          <label class="row"><span>Save conversation history <small>Stores text locally. Turning it off removes saved history from disk.</small></span><input type="checkbox" id="remember"></label>
+          <div class="row"><span>Show companion</span><kbd id="settings-hotkey">Ctrl + Shift + Space</kbd></div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>

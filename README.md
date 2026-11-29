@@ -1,125 +1,47 @@
-# Clicky Windows
+# Omni Tutor
 
-AI-powered screen companion for Windows. See your screen, hear your voice, point at answers.
+Omni Tutor is a Windows learning companion for electrical engineering and computer science.
+The 0.2 build includes a study desk, a top-center notch with a built-in dashboard, three offline lessons, and adapters for
+local Ollama and eligible ChatGPT plan usage.
 
-Windows companion to [farzaa/clicky](https://github.com/farzaa/clicky) (macOS).
+## Install or build
 
-## What it does
+[Windows downloads](https://github.com/AkshathCodes/Omni-Tutor/releases)
 
-- **Sees your screen** — captures screenshots and sends them to Claude with vision
-- **Hears you** — push-to-talk voice input with real-time transcription
-- **Speaks back** — text-to-speech responses via ElevenLabs, OpenAI, or Windows SAPI
-- **Points at things** — animated cursor overlay that highlights UI elements Claude references
-- **Cursor buddy** — persistent blue glowing dot that follows your mouse (toggleable)
-- **Always on top** — optional pinned chat window that stays visible over other apps
-- **Multi-provider** — supports Anthropic, OpenAI, and OpenRouter (300+ models)
-- **HIPAA mode** — force all processing local (transcription + TTS) except the LLM call
-- **Lives in your tray** — runs quietly as a system tray app
+- On a Windows x64 system that permits the unsigned build, run
+  `out/make/squirrel.windows/x64/OmniTutor-Setup.exe`, or extract the ZIP from
+  `out/make/zip/win32/x64` and run `OmniTutor.exe`.
+- For a source build, use Windows x64 with Node.js 24 and run `npm ci`, `npm test`,
+  and `npm start`. Run `npm run build` to create the installer, ZIP, and unpackaged executable.
+- Windows Application Control blocked execution during this development session. The build
+  artifacts were produced, but installing and launching the application remain unverified.
 
-## Download
+## Use the tutor
 
-### Installer (recommended)
+1. Open **Tutor** and click a sample question to try the offline demo.
+2. For a real local model, start Ollama, open **Settings**, select **Ollama · local**, and
+   refresh the model list. **Fast** defaults to `qwen3.5:0.8b` and **Deep learning** to
+   `qwen3.5:4b`. Choose another installed local model in either slot. A model must support
+   vision to answer with an attached screenshot.
+3. While a study window is active, use **Ctrl + Shift + Space** to open the dashboard on your current monitor.
+   You can also click the collapsed notch. Select **Tutor**, then **Screen → Capture study window** to attach the selected surface to one
+   question. Review or remove the screenshot before asking. Whole-display capture is a separate
+   choice. Some accelerated or protected windows can return a blank frame.
+4. **Mic** records a short question using the default Windows input. End recording and review
+   the locally generated transcript before sending it. **Speak responses** uses the installed
+   Windows voice. **Stop** or **Esc** cancels an active turn.
+5. Choose **Settings → ChatGPT plan → Continue with ChatGPT** for official subscription-backed
+   access. Complete browser consent, refresh the eligible model list, choose a model, enable
+   **Allow ChatGPT requests**, then select **ChatGPT plan** as the provider. Refresh the model
+   list after restarting. The app sends the current question, recent conversation context, and any
+   attached screenshot only when you ask with this provider selected and permission enabled.
+6. **Sessions** shows history for the current run. Enable local saving in **Settings** if you
+   want it restored next time. The history screen offers per-session and bulk deletion.
 
-Download the latest **Clicky-Setup.exe** from [Releases](https://github.com/tekram/clicky-windows/releases). Double-click to install — no dependencies needed.
+Ollama is optional. The demo needs no model, API key, or account. ChatGPT account eligibility
+and available usage are determined by OpenAI. No Platform API key or automatic paid fallback
+is configured. [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)
 
-### Build from source
-
-You'll need [Node.js](https://nodejs.org/) (v18+) installed.
-
-```bash
-git clone https://github.com/tekram/clicky-windows.git
-cd clicky-windows
-npm install
-npx tsc
-npm run dev
-```
-
-> **Note:** `npm run dev` does not compile TypeScript for you. You must run `npx tsc` before the first launch and after every source change, or run `npx tsc --watch` in a second terminal.
-
-### Build a distributable installer
-
-```bash
-npx tsc
-npm run make
-```
-
-The installer will be in `out/make/squirrel.windows/x64/Clicky-Setup.exe`.
-
-## Setup
-
-1. Launch Clicky (or run `npm run dev`)
-2. Open **Settings** from the system tray icon
-3. Enter your API key(s):
-   - **Required:** [Anthropic API key](https://console.anthropic.com/) (or use OpenRouter/OpenAI)
-   - **Optional:** [AssemblyAI](https://www.assemblyai.com/) for voice transcription
-   - **Optional:** [ElevenLabs](https://elevenlabs.io/) for premium TTS
-
-## Features
-
-### Voice Input
-
-Hold the push-to-talk hotkey (default: `Ctrl+Shift+Space`) to record, release to send. Transcription providers:
-- **AssemblyAI** — cloud, high accuracy
-- **OpenAI Whisper** — cloud, fast
-- **Whisper Local** — offline, private (uses whisper.cpp)
-
-### Text-to-Speech
-
-- **Windows SAPI** — free, offline, works out of the box
-- **OpenAI TTS** — cloud, natural sounding
-- **ElevenLabs** — cloud, premium quality
-
-### Cursor Buddy
-
-A persistent blue glowing dot that follows your mouse cursor — similar to the Mac version's blue cursor overlay. Toggle on/off in **Settings > Window > "Cursor buddy"**. Enabled by default.
-
-### AI Pointing
-
-When Claude references UI elements on your screen, it uses `[POINT]` tags to animate a cursor overlay that highlights exactly what it's talking about. Works across multi-monitor setups.
-
-### HIPAA Mode
-
-Toggle in Settings to force all processing to stay local:
-- Transcription: local Whisper (no audio leaves device)
-- TTS: Windows SAPI (no text leaves device)
-- Only the LLM API call goes external (requires BAA with Anthropic)
-
-## Architecture
-
-```
-src/
-├── main/           # Electron main process
-│   ├── index.ts        # App entry, window creation, cursor buddy
-│   ├── companion.ts    # Central orchestrator (voice → screen → claude → tts → overlay)
-│   ├── screenshot.ts   # Screen capture via desktopCapturer
-│   ├── hotkey.ts       # Global push-to-talk hotkey
-│   ├── audio.ts        # Audio capture coordination
-│   ├── tray.ts         # System tray setup
-│   └── settings.ts     # Persistent JSON settings store
-├── services/       # External service integrations
-│   ├── claude.ts       # Anthropic Claude API (vision + chat)
-│   ├── openai-chat.ts  # OpenAI GPT API
-│   ├── openrouter-chat.ts  # OpenRouter API (300+ models)
-│   ├── transcription/  # Pluggable: AssemblyAI, OpenAI, local Whisper
-│   └── tts/            # Pluggable: ElevenLabs, OpenAI, Windows SAPI
-├── preload/        # Context bridge for renderer
-└── renderer/       # UI
-    ├── chat/           # Chat window with markdown rendering
-    ├── overlay/        # Transparent click-through window with cursor buddy + point animations
-    └── settings/       # Settings panel
-```
-
-## Relation to macOS Clicky
-
-This is a Windows-native reimplementation of [farzaa/clicky](https://github.com/farzaa/clicky). The macOS version uses Swift/SwiftUI with ScreenCaptureKit — APIs that don't exist on Windows. This version uses Electron + TypeScript to provide the same experience on Windows.
-
-**Shared concepts:** POINT tag protocol, conversation flow, cursor buddy overlay, proxy worker architecture.
-**Different:** Everything else (language, framework, system APIs).
-
-## Contributing
-
-PRs welcome. See `docs/plans/` for what's in progress.
-
-## License
-
-MIT
+See [Architecture](ARCHITECTURE.md), [Privacy](PRIVACY.md), [Testing](TESTING.md),
+[Attributions](ATTRIBUTIONS.md), and [Roadmap](ROADMAP.md). The example configuration contains
+settings only. The optional OpenAI DevKit bundled in this build is licensed for noncommercial use.

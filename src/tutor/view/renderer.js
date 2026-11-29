@@ -1,0 +1,473 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const bridge = window.tutor;
+const isNotch = location.hash === '#notch';
+document.documentElement.dataset.window = isNotch ? 'notch' : 'workspace';
+$('notch').hidden = !isNotch;
+const systemTheme = matchMedia('(prefers-color-scheme: light)');
+const welcome = $('transcript').firstElementChild;
+const statusNames = {
+  ready: 'Ready', listening: 'Listening', transcribing: 'Transcribing',
+  capturing: 'Capturing', thinking: 'Thinking', responding: 'Responding', speaking: 'Speaking',
+};
+let state;
+let sender;
+let activePage = isNotch ? 'overview' : 'tutor';
+let isExpanded = false;
+let overviewKey;
+let activeText;
+let renderedTurns;
+let selectedImage;
+let modelCache = [];
+let audio;
+
+function text(element, value) {
+  if (element.textContent !== value) element.textContent = value;
+}
+function showPage(page) {
+  activePage = page;
+  for (const button of document.querySelectorAll('[data-page]')) {
+    const current = button.dataset.page === page;
+    button.classList.toggle('active', current);
+    if (current) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+    $(button.dataset.page + '-page').hidden = !current;
+  }
+  if (page === 'settings') void refreshModels();
+  if (page === 'sessions' && state) renderSessions();
+  if (page === 'overview' && state) renderOverview();
+}
+function showOptions(id, open) {
+  if (id === 'capture-options' || open) {
+    $('capture-options').hidden = id !== 'capture-options' || !open;
+    $('screen-button').setAttribute('aria-expanded', String(!$('capture-options').hidden));
+  }
+  if (id === 'modes' || open) $('modes').hidden = id !== 'modes' || !open;
+}
+function renderTheme() {
+  if (!state) return;
+  const chosen = state.settings.theme;
+  document.documentElement.dataset.theme = chosen === 'system' ? (systemTheme.matches ? 'light' : 'dark') : chosen;
+  document.documentElement.dataset.reducedMotion = String(state.settings.reducedMotion);
+}
+function turn(role, content) {
+  const article = document.createElement('article');
+  article.className = 'turn';
+  article.dataset.role = role;
+  const label = document.createElement('strong');
+  label.textContent = role === 'user' ? 'You' : 'Tutor';
+  const paragraph = document.createElement('p');
+  paragraph.textContent = content;
+  article.append(label, paragraph);
+  return article;
+}
+function scrollConversation() {
+  const region = $('transcript');
+  region.scrollTop = region.scrollHeight;
+}
+function setOptions(element, values, selected) {
+  const previous = selected ?? element.value;
+  const signature = JSON.stringify(values);
+  if (element.dataset.options !== signature) {
+    element.replaceChildren(...values.map(item => new Option(item.label, item.value)));
+    element.dataset.options = signature;
+  }
+  if (values.some(item => item.value === previous)) element.value = previous;
+}
+function modelOptions() {
+  if (!state) return;
+  for (const id of ['model', 'fastModel']) {
+    const selected = state.settings[id];
+    const items = [...new Set([selected, ...modelCache])].filter(Boolean);
+    setOptions($(id), items.map(model => ({ label: model, value: model })), selected);
+  }
+}
+async function refreshModels() {
+  text($('model-status'), 'Checking local Ollama…');
+  modelCache = await bridge.models().catch(() => []);
+  modelOptions();
+  text($('model-status'), modelCache.length ? modelCache.length + ' installed models' :
+    'No local models found. Check that Ollama is running.');
+}
+function renderSessions() {
+  text($('history-status'), state.settings.remember ? 'History is saved on this computer.' :
+    'History is available for this run. Saving is off.');
+  const items = [];
+  const first = state.messages[0];
+  if (first) items.push({ id: state.currentId, title: first.content.slice(0, 90), current: true });
+  items.push(...state.recent);
+  $('session-list').replaceChildren(...items.map(session => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'session-label';
+    open.textContent = session.title;
+    open.disabled = !!session.current;
+    if (!session.current) open.addEventListener('click', async () => {
+      await bridge.session('open', session.id);
+      showPage('tutor');
+    });
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'quiet';
+    remove.textContent = 'Delete';
+    remove.setAttribute('aria-label', 'Delete ' + session.title);
+    remove.addEventListener('click', () => invoke(bridge.session('delete', session.id)));
+    row.append(open, remove);
+    return row;
+  }));
+}
+function renderOverview() {
+  const first = state.messages.find(message => message.role === 'user');
+  const busy = state.status !== 'ready';
+  text($('notch-summary'), first ? first.content.slice(0, 88) :
+    'Ask about a diagram, an equation, or a line of code.');
+  $('notch-start').firstChild.textContent = first ? 'Resume tutoring ' : 'Ask the tutor ';
+  text($('notch-context'), state.capture?.attached ? state.capture.name : 'No screenshot attached');
+  text($('notch-history'), state.settings.remember ? 'Saved on this computer' : 'This run only');
+  const items = state.recent.slice(0, 3);
+  const key = JSON.stringify([items, busy]);
+  if (key === overviewKey) return;
+  overviewKey = key;
+  const list = $('notch-recents');
+  list.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement('p');
+    empty.textContent = 'Earlier sessions appear here after you start a new one.';
+    list.append(empty);
+  }
+  for (const session of items) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.disabled = busy;
+    button.className = 'notch-session';
+    button.textContent = session.title;
+    button.addEventListener('click', async () => {
+      await bridge.session('open', session.id);
+      showPage('tutor');
+    });
+    list.append(button);
+  }
+}
+
+function apply(next) {
+  state = next;
+  if (next.client !== undefined) sender = next.client;
+  renderTheme();
+  const { settings, status, error, draft, capture, mark, microphone } = next;
+  if (isNotch) {
+    document.documentElement.dataset.notch = next.notchOpen ? 'open' : 'closed';
+    $('notch-toggle').setAttribute('aria-expanded', String(!!next.notchOpen));
+    $('notch-toggle').setAttribute('aria-label', next.notchOpen ? 'Collapse Omni Tutor' : 'Open Omni Tutor dashboard');
+    $('notch-toggle').disabled = !!next.panelOpening;
+    $('notch-indicator').dataset.state = status;
+    if (next.notchOpen && !isExpanded) {
+      showPage('overview');
+      $('notch-start').focus();
+    }
+    isExpanded = !!next.notchOpen;
+  }
+  const demo = settings.provider === 'demo';
+  const cloud = settings.provider === 'chatgpt';
+  const providerName = demo ? 'Offline demo' : cloud ? 'ChatGPT plan' : 'Ollama · local';
+  const account = next.chatgpt ?? { status: 'disconnected' };
+  const connected = account.status === 'connected';
+  const connecting = account.status === 'connecting';
+  text($('account-state'), connecting ? 'Waiting for browser sign-in' :
+    connected ? (account.identity?.email || 'Account connected') +
+      (account.sharing ? ' · Plan usage enabled' : ' · Plan usage off') :
+      account.status === 'reauth_required' ? 'Sign-in required again' : 'Disconnected');
+  $('connect-chatgpt').hidden = connecting || (connected && account.sharing);
+  $('cancel-chatgpt').hidden = !connecting;
+  $('disconnect-chatgpt').hidden = !connected && account.status !== 'reauth_required';
+  $('usage-chatgpt').hidden = !connected;
+  $('refresh-chatgpt').disabled = !connected || !account.sharing;
+  const catalog = next.chatgptModels ?? [];
+  setOptions($('chatgptModel'), [{label: 'Choose a model', value: ''},
+    ...catalog.map(model => ({label: model.displayName, value: model.slug}))], settings.chatgptModel ?? '');
+  $('chatgptModel').disabled = !catalog.length;
+  $('cloudConsent').disabled = !connected || !account.sharing;
+  const turnActive = ['thinking', 'responding', 'speaking'].includes(status);
+  const recording = microphone !== null && microphone === sender;
+  const busy = status !== 'ready';
+  const set = (id, property, value) => { if ($(id)[property] !== value) $(id)[property] = value; };
+  if (audio?.granted && microphone !== sender && !audio.processing) cancelMic();
+  text($('provider-indicator'), providerName);
+  text($('notch-provider'), providerName);
+  text($('turn-label'), (demo ? 'Offline demo' : cloud ? (settings.chatgptModel || 'ChatGPT plan') : (settings.mode === 'fast' ? settings.fastModel : settings.model)) + ' · ' + (settings.mode === 'fast' ? 'Fast' : 'Deep learning'));
+  $('status').dataset.state = status;
+  text($('status-text'), statusNames[status] ?? 'Ready');
+  text($('error'), error);
+  $('error').hidden = !error;
+  $('stop').hidden = !turnActive && status !== 'transcribing';
+  $('send').disabled = busy;
+  $('new-session').disabled = busy;
+  $('notch-new-session').disabled = busy;
+  $('screen-button').disabled = busy;
+  $('record').disabled = busy && !recording;
+  $('record').setAttribute('aria-pressed', String(recording));
+  text($('record-label'), recording ? 'End recording' : 'Mic');
+  $('wave').hidden = !recording;
+  $('capture-window').disabled = busy || !next.hasTarget;
+  $('capture-window').title = next.hasTarget ? '' : 'Invoke the companion while the study window is active.';
+  $('capture-display').disabled = busy || !next.displays.length;
+  setOptions($('display-select'), next.displays.map(d => ({ value: String(d.id), label: d.label })));
+  for (const id of ['provider', 'mode', 'theme']) set(id, 'value', settings[id]);
+  set('inline-mode', 'value', settings.mode);
+  set('inline-provider', 'value', settings.provider);
+  for (const id of ['speak', 'remember', 'reducedMotion', 'cloudConsent']) set(id, 'checked', settings[id]);
+  text($('settings-hotkey'), next.shortcutAvailable ? 'Ctrl + Shift + Space' : 'Shortcut unavailable');
+  modelOptions();
+
+  const transcriptKey = JSON.stringify(next.messages);
+  if (transcriptKey !== renderedTurns || (!turnActive && activeText)) {
+    const elements = next.messages.map(message => turn(message.role, message.content));
+    $('transcript').replaceChildren(...(elements.length ? elements : [welcome]));
+    renderedTurns = transcriptKey;
+    activeText = null;
+    scrollConversation();
+  }
+  if (draft) activeParagraph().textContent = draft;
+
+  const captureId = capture?.id;
+  if (selectedImage !== captureId) {
+    selectedImage = captureId;
+    if (capture) $('capture-preview').src = capture.image;
+    else $('capture-preview').removeAttribute('src');
+  }
+  $('diagram').hidden = !!capture;
+  $('capture-preview').hidden = !capture;
+  $('clear-capture').hidden = !capture;
+  $('shared-context').hidden = !capture;
+  text($('shared-name'), capture ? (capture.attached ? 'Attached · ' : 'Used · ') + capture.name : '');
+  text($('material-title'), capture ? 'Shared screenshot' : 'Force components');
+  text($('material-type'), capture ? 'Single frame' : 'Sample lesson');
+  text($('material-detail'), capture ? capture.name : 'Mechanics · Vectors');
+  const visibleMark = mark && mark.frameId === (captureId || 'demo-vector') ? mark : null;
+  $('preview-mark').hidden = !visibleMark;
+  $('desktop-mark').hidden = !capture || !visibleMark;
+  $('desktop-mark').disabled = busy;
+  if (visibleMark) {
+    const indicator = $('preview-mark');
+    indicator.className = visibleMark.type;
+    indicator.style.left = visibleMark.x * 100 + '%';
+    indicator.style.top = visibleMark.y * 100 + '%';
+    indicator.style.width = visibleMark.width * 100 + '%';
+    indicator.style.height = visibleMark.height * 100 + '%';
+    text($('preview-label'), visibleMark.label);
+    $('preview-label').hidden = !visibleMark.label;
+  }
+  if (activePage === 'sessions') renderSessions();
+  if (activePage === 'overview') renderOverview();
+}
+function activeParagraph() {
+  if (!activeText) {
+    const item = turn('assistant', '');
+    activeText = item.querySelector('p');
+    $('transcript').append(item);
+  }
+  return activeText;
+}
+function invoke(promise) {
+  return promise.catch(() => {
+    text($('error'), 'The desktop companion could not complete that action.');
+    $('error').hidden = false;
+  });
+}
+function ask(question) {
+  if (!question.trim() || !state || state.status !== 'ready') return;
+  $('question').value = '';
+  $('send').disabled = true;
+  showOptions('capture-options', false);
+  showOptions('modes', false);
+  invoke(bridge.ask(question));
+}
+$('compose').addEventListener('submit', event => {
+  event.preventDefault();
+  ask($('question').value);
+});
+$('question').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    if (!$('send').disabled) $('compose').requestSubmit();
+  }
+});
+for (const example of document.querySelectorAll('[data-question]')) {
+  example.addEventListener('click', () => ask(example.dataset.question));
+}
+for (const button of document.querySelectorAll('[data-page]')) {
+  button.addEventListener('click', () => showPage(button.dataset.page));
+}
+$('screen-button').addEventListener('click', () => showOptions('capture-options', $('capture-options').hidden));
+$('change-mode').addEventListener('click', () => showOptions('modes', $('modes').hidden));
+$('capture-window').addEventListener('click', () => {
+  showOptions('capture-options', false);
+  invoke(bridge.capture({ kind: 'window' }));
+});
+$('capture-display').addEventListener('click', () => {
+  showOptions('capture-options', false);
+  invoke(bridge.capture({ kind: 'display', displayId: Number($('display-select').value) }));
+});
+$('desktop-mark').addEventListener('click', () => invoke(bridge.desktopMark()));
+$('clear-capture').addEventListener('click', () => invoke(bridge.clear()));
+$('float-clear').addEventListener('click', () => invoke(bridge.clear()));
+for (const button of document.querySelectorAll('[data-new-session]')) button.addEventListener('click', async () => {
+  await bridge.session('new');
+  showPage('tutor');
+  $('question').focus();
+});
+$('delete-all').addEventListener('click', () => {
+  if (confirm('Delete all local conversation history?')) invoke(bridge.session('deleteAll'));
+});
+$('source-toggle').addEventListener('click', () => showPage('settings'));
+$('refresh-models').addEventListener('click', () => void refreshModels());
+for (const [id, action] of Object.entries({
+  'connect-chatgpt': 'connect', 'cancel-chatgpt': 'cancel', 'disconnect-chatgpt': 'disconnect',
+  'usage-chatgpt': 'usage', 'refresh-chatgpt': 'models',
+})) {
+  $(id).addEventListener('click', async () => {
+    const feedback = $('account-feedback');
+    $(id).disabled = true;
+    const result = await bridge.account(action).catch(() => 'The ChatGPT connection could not be updated.');
+    text(feedback, result);
+    feedback.hidden = !result;
+    $(id).disabled = id === 'refresh-chatgpt' && !state.chatgpt?.sharing;
+  });
+}
+$('open-float').addEventListener('click', () => invoke(bridge.window('float')));
+$('expand').addEventListener('click', () => invoke(bridge.window('open')));
+$('notch-toggle').addEventListener('click', () => invoke(bridge.window('float')));
+$('notch-start').addEventListener('click', () => {
+  showPage('tutor');
+  $('question').focus();
+});
+$('stop').addEventListener('click', () => { cancelMic(); invoke(bridge.stop()); });
+for (const id of ['provider', 'mode', 'theme', 'model', 'fastModel', 'speak', 'remember', 'reducedMotion', 'cloudConsent', 'chatgptModel', 'inline-mode', 'inline-provider']) {
+  $(id).addEventListener('change', event => {
+    const element = event.target;
+    invoke(bridge.settings({ [id.replace('inline-', '')]: element.type === 'checkbox' ? element.checked : element.value }));
+  });
+}
+
+function release(recording) {
+  clearTimeout(recording.timer);
+  cancelAnimationFrame(recording.animation);
+  recording.stream?.getTracks().forEach(track => track.stop());
+  void recording.context?.close().catch(() => {});
+}
+function cancelMic() {
+  const recording = audio;
+  if (!recording) return;
+  audio = null;
+  recording.cancelled = true;
+  if (recording.recorder?.state === 'recording') recording.recorder.stop();
+  release(recording);
+  invoke(bridge.microphone(false));
+}
+async function stopped(recording) {
+  release(recording);
+  if (audio !== recording || recording.cancelled) return;
+  recording.processing = true;
+  try {
+    const blob = new Blob(recording.chunks, { type: recording.recorder.mimeType });
+    const decoder = new AudioContext();
+    let decoded;
+    try { decoded = await decoder.decodeAudioData(await blob.arrayBuffer()); }
+    finally { await decoder.close(); }
+    const offline = new OfflineAudioContext(1, Math.max(1, Math.min(30, decoded.duration) * 16000 | 0), 16000);
+    const source = offline.createBufferSource();
+    source.buffer = decoded;
+    source.connect(offline.destination);
+    source.start();
+    const mono = (await offline.startRendering()).getChannelData(0);
+    const pcm = new Int16Array(mono.length);
+    for (let i = 0; i < mono.length; i++) pcm[i] = Math.max(-1, Math.min(1, mono[i])) * 32767;
+    if (audio !== recording || recording.cancelled) return;
+    const words = await bridge.transcribe(pcm.buffer);
+    if (words && !recording.cancelled) {
+      $('question').value = words;
+      $('question').focus();
+    }
+  } catch {
+    text($('error'), 'The recording could not be read. Try again or type your question.');
+    $('error').hidden = false;
+  } finally {
+    if (audio === recording) {
+      audio = null;
+      await bridge.microphone(false);
+    }
+  }
+}
+function animateAudio(recording) {
+  const bars = [...$('wave').children];
+  const bytes = new Uint8Array(recording.analyser.fftSize);
+  recording.analyser.getByteTimeDomainData(bytes);
+  let peak = 0;
+  for (const byte of bytes) peak = Math.max(peak, Math.abs(byte - 128));
+  bars.forEach((bar, index) => {
+    const strength = .14 + Math.min(.85, peak / 48) * (1 - Math.abs(index - 4) * .16);
+    bar.style.transform = 'scaleY(' + strength + ')';
+  });
+  recording.animation = requestAnimationFrame(() => animateAudio(recording));
+}
+$('record').addEventListener('click', async () => {
+  if (audio?.recorder?.state === 'recording') {
+    audio.recorder.stop();
+    return;
+  }
+  if (audio) return;
+  const recording = { chunks: [], cancelled: false, processing: false };
+  audio = recording;
+  try {
+    if (!await bridge.microphone(true)) { audio = null; return; }
+    recording.granted = true;
+    if (state?.microphone !== sender || audio !== recording) {
+      cancelMic();
+      return;
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: false, audio: { echoCancellation: true, noiseSuppression: true },
+    });
+    if (recording.cancelled || audio !== recording) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    recording.stream = stream;
+    recording.recorder = new MediaRecorder(stream);
+    recording.recorder.addEventListener('dataavailable', event => {
+      if (event.data.size) recording.chunks.push(event.data);
+    });
+    recording.recorder.addEventListener('stop', () => void stopped(recording), { once: true });
+    recording.recorder.addEventListener('error', cancelMic, { once: true });
+    recording.recorder.start();
+    recording.timer = setTimeout(() => {
+      if (recording.recorder.state === 'recording') recording.recorder.stop();
+    }, 30000);
+    if (!state.settings.reducedMotion && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      recording.context = new AudioContext();
+      recording.analyser = recording.context.createAnalyser();
+      recording.context.createMediaStreamSource(stream).connect(recording.analyser);
+      animateAudio(recording);
+    }
+  } catch {
+    cancelMic();
+    text($('error'), 'The microphone is unavailable. Check Windows microphone access or type your question.');
+    $('error').hidden = false;
+  }
+});
+window.addEventListener('pagehide', cancelMic);
+window.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  if (!$('capture-options').hidden) showOptions('capture-options', false);
+  else if (!$('modes').hidden) showOptions('modes', false);
+  else if (audio || !$('stop').hidden) { cancelMic(); invoke(bridge.stop()); }
+  else if (isNotch && isExpanded) invoke(bridge.window('dismiss'));
+});
+systemTheme.addEventListener('change', renderTheme);
+bridge.onState(apply);
+bridge.onToken(({ text: chunk }) => {
+  activeParagraph().append(document.createTextNode(chunk));
+  scrollConversation();
+});
+invoke(bridge.state().then(apply));

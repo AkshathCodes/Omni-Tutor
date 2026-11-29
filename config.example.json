@@ -1,0 +1,15 @@
+{
+  "settings": {
+    "theme": "dark",
+    "reducedMotion": false,
+    "remember": false,
+    "speak": false,
+    "provider": "demo",
+    "mode": "deep",
+    "model": "qwen3.5:4b",
+    "fastModel": "qwen3.5:0.8b",
+    "chatgptModel": "",
+    "cloudConsent": false
+  },
+  "recent": []
+}

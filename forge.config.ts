@@ -5,24 +5,24 @@ import { MakerZIP } from "@electron-forge/maker-zip";
 const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
-    icon: "assets/icon",
-    name: "Clicky",
-    executableName: "clicky",
+    icon: "src/tutor/view/app",
+    name: "Omni Tutor",
+    executableName: "OmniTutor",
+    ignore: [
+      /^\/(?:assets|docs|scripts|tests|\.github)(?:\/|$)/,
+      /^\/src\/(?!tutor(?:\/|$)).+/,
+      /^\/src\/tutor\/(?!view(?:\/|$)).+/,
+      /^\/vendor\/siwc-local\/(?:src|tsconfig\.json)(?:\/|$)/,
+    ],
   },
   makers: [
     new MakerSquirrel({
-      name: "Clicky",
-      setupExe: "Clicky-Setup.exe",
-      setupIcon: "assets/icon.ico",
+      name: "OmniTutor",
+      setupExe: "OmniTutor-Setup.exe",
+      setupIcon: "src/tutor/view/app.ico",
       noMsi: true,
     }),
     new MakerZIP({}, ["win32"]),
-  ],
-  plugins: [
-    {
-      name: "@electron-forge/plugin-auto-unpack-natives",
-      config: {},
-    },
   ],
 };
 
