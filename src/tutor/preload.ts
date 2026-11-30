@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("tutor", Object.freeze({
   desktopMark: () => ipcRenderer.invoke("tutor:desktopMark"),
   clear: () => ipcRenderer.invoke("tutor:clear"),
   ask: (question: string) => ipcRenderer.invoke("tutor:ask", question),
+  nextStudy: () => ipcRenderer.invoke("tutor:next-study"),
   stop: () => ipcRenderer.invoke("tutor:stop"),
   microphone: (enabled: boolean) => ipcRenderer.invoke("tutor:microphone", enabled),
   transcribe: (audio: ArrayBuffer) => ipcRenderer.invoke("tutor:transcribe", audio),

@@ -81,7 +81,7 @@ export interface StreamResponseOptions {
     format: { type: "json_schema"; name: string; strict: true; schema: Record<string, unknown> };
   };
   instructions?: string;
-  reasoningEffort?: "medium";
+  reasoningEffort?: "low" | "medium";
   signal?: AbortSignal;
   onDelta?: (delta: string) => void;
 }

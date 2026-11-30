@@ -6,15 +6,16 @@ export type Data = { settings: Settings; recent: Session[]; current?: Session };
 type HistoryCipher = { encrypt(value: string): string; decrypt(value: string): string };
 
 export function cleanSettings(input: unknown, previous = defaultSettings): Settings {
-  const { theme, provider, mode, model, remember, speak, reducedMotion, fastModel, chatgptModel, cloudConsent } = object(input);
+  const { theme, provider, route, mode, model, remember, speak, reducedMotion, fastModel, chatgptModel, cloudConsent, backgroundConsent } = object(input);
   return {
     theme: theme === "light" || theme === "dark" || theme === "system" ? theme : previous.theme,
     provider: provider === "demo" || provider === "ollama" ? provider : previous.provider,
-    mode: mode === "fast" || mode === "deep" ? mode : previous.mode,
-    model: isModel(model) ? model : previous.model,
-    fastModel: isModel(fastModel) ? fastModel : previous.fastModel,
+    route: route === "local" || route === "frontier" ? route :
+      mode === "deep" && cloudConsent === true ? "frontier" : previous.route,
+    model: route === undefined && mode === "fast" && isModel(fastModel) ? fastModel : isModel(model) ? model : previous.model,
     chatgptModel: isModel(chatgptModel) ? chatgptModel : previous.chatgptModel,
     cloudConsent: typeof cloudConsent === "boolean" ? cloudConsent : previous.cloudConsent,
+    backgroundConsent: typeof backgroundConsent === "boolean" ? backgroundConsent : previous.backgroundConsent,
     speak: typeof speak === "boolean" ? speak : previous.speak,
     remember: typeof remember === "boolean" ? remember : previous.remember,
     reducedMotion: typeof reducedMotion === "boolean" ? reducedMotion : previous.reducedMotion,

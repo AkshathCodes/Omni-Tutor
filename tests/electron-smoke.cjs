@@ -44,13 +44,16 @@ app.whenReady().then(async () => {
     return;
   }
 
+  const notch = await until(() => windowWith('#notch'));
+  await until(() => evalIn(notch, 'typeof window.tutor === "object" && document.readyState === "complete"'));
+  assert.equal(windowWith('#workspace'), undefined);
+  await evalIn(notch, 'window.tutor.window("open")');
   const workspace = await until(() => windowWith('#workspace'));
   await until(() => evalIn(workspace, 'typeof window.tutor === "object" && !!document.querySelector("#question")'));
   const initial = await evalIn(workspace, 'window.tutor.state()');
-  const notch = await until(() => windowWith('#notch'));
   assert.equal(initial.notchOpen, false);
   assert.ok(Math.abs(notch.getBounds().width - 88) <= 2);
-  assert.equal(initial.settings.provider, 'demo');
+  assert.equal(initial.settings.provider, 'ollama');
   await until(() => evalIn(workspace, 'window.tutor.state().then(x => x.shortcutAvailable)'));
   assert.equal(initial.capture, null);
   assert.equal(initial.settings.remember, false);
@@ -63,6 +66,7 @@ app.whenReady().then(async () => {
   await snap(workspace, 'workspace');
   console.log('PASS restricted Windows renderer, shortcut registration, and screenshot-free startup');
 
+  await evalIn(workspace, 'window.tutor.settings({ provider: "demo", speak: false })');
   await evalIn(workspace, 'document.querySelector("[data-question]").click()');
   await until(() => evalIn(workspace, 'document.querySelector("#transcript").innerText.includes("limiting case")'));
   await until(() => evalIn(workspace, 'window.tutor.state().then(x => x.status === "ready" && x.messages.length === 2)'));
@@ -129,7 +133,7 @@ app.whenReady().then(async () => {
     const models = await evalIn(workspace, 'window.tutor.models()');
     assert.ok(models.includes('qwen3.5:4b'));
     await evalIn(workspace, 'window.tutor.session("new")');
-    await evalIn(workspace, 'window.tutor.settings({ provider: "ollama", mode: "fast", fastModel: "qwen3.5:0.8b" })');
+    await evalIn(workspace, 'window.tutor.settings({ provider: "ollama", model: "qwen3.5:0.8b" })');
     const start = Date.now();
     await evalIn(workspace, 'document.querySelector("#question").value = "What is the current through a 6 ohm resistor with 12 volts across it? State the law, and answer in amperes."; document.querySelector("#compose").requestSubmit();');
     await until(() => evalIn(workspace, 'document.querySelectorAll(".turn p")[1]?.textContent?.trim()'), 110000);

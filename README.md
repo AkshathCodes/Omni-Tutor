@@ -1,28 +1,29 @@
 # Omni Tutor
 
-Omni Tutor is a Windows learning companion for electrical engineering and computer science. Click the top-center blue slit to open the dashboard, or hold **Ctrl + Shift + Space** over a study window to capture it and ask out loud.
+Omni Tutor is a Windows learning companion for electrical engineering and computer science. Click the top-center blue slit to type a question, or hold **Ctrl + Shift + Space** over a study window to capture it and ask out loud. Answers appear in the companion. Open **Dashboard** for settings and sessions.
 
 [Windows downloads](https://github.com/AkshathCodes/Omni-Tutor/releases)
 
 ## Sign in for ChatGPT reasoning
 
-1. Click **Deep learning** on the notch dashboard, then **Continue with ChatGPT**.
+1. Open **Dashboard**, choose **Settings**, then click **Continue with ChatGPT**.
 2. In your browser, choose your ChatGPT workspace and allow plan usage. Return to Omni Tutor and select a reasoning model from your account.
-3. Turn on **Use my ChatGPT plan**. This enables ChatGPT for Deep learning questions and hotkey screen tutoring.
+3. Turn on **Use my ChatGPT plan**, then select **Frontier** to ask ChatGPT. Use **Local** to ask your configured local model.
 
 The integration signs in with ChatGPT OAuth without a Platform API key. Model and usage availability depend on your account. [Official plan usage guide](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
 
 ## Ask about the active window
 
-1. Hold **Ctrl + Shift + Space** over your study window and speak. The blue cursor shows when Omni is listening. Release to open the notch and edit the local transcript.
-2. Try a direct command such as **Circle Run** or **Point to Save As**. Omni can mark a unique accessible label on the captured window locally. For questions that need visual reasoning, choose **Ask**, then **Send to ChatGPT** to approve the screenshot and question.
-3. Keep the study window active. The blue pointer moves to the target and Omni draws a temporary mark when the window still matches the capture. If the window changes or loses focus, the mark stays in the screenshot preview.
+1. Hold **Ctrl + Shift + Space** over your study window and speak. The blue cursor shows when Omni is listening. Release to hear the answer without opening the companion. Enable automatic Frontier sending once in Settings to send the selected screenshot with each Frontier question.
+2. Try **Circle Run** or **Point to Save As**. Omni can mark a unique accessible label on the captured window locally. Choose a vision-capable model for broader questions about the screenshot.
+3. Keep the study window visible. Omni draws a temporary mark when it verifies that the drawing area still matches the captured page.
+
+You can also focus the study window, click the blue slit, and type **What is on my screen?** Omni takes a new screenshot of that selected window. A screenshot attached using **Screen** is available to either provider.
 
 ## Study locally
 
-- **Fast** uses your chosen local provider. The offline demo includes three sample lessons. If you have Ollama, select it in **Settings** and refresh the installed models.
-- **Ask with a screenshot** opens Fast mode and its capture controls. Select the active study window or a display, then preview the frame. Choose a local vision model for screenshot questions.
-- Use **Mic** to dictate a question and edit the local transcript before sending. **Speak responses** uses the installed Windows voice. **Stop** or **Esc** cancels an active turn.
+- **Local** uses the selected Ollama model. The optional offline demo includes three sample lessons. Select your installed model in **Settings**.
+- Use **Mic** to dictate a question you want to edit before sending. **Speak responses** uses Kokoro when installed and uses no ChatGPT allowance. **Stop** or **Esc** cancels an active turn.
 - Windows x64 can use the optional **Whisper Tiny** English model for local dictation. Run `scripts/install-local-voice.ps1` in PowerShell and restart Omni Tutor. The script checks both downloads against published SHA-256 hashes. Settings shows which engine is available.
 - **Sessions** shows conversations for this run. Enable **Save conversation history** if you want encrypted local history restored next time.
 

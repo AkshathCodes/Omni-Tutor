@@ -1,6 +1,7 @@
 import { BrowserWindow, nativeImage, screen } from "electron";
 import path from "node:path";
 import type { Bounds, Mark } from "./contracts";
+import type { StudyDiagram } from "./study";
 import type { Capture } from "./windows";
 
 export const views = path.resolve(__dirname, "../../src/tutor/view");
@@ -71,6 +72,7 @@ export class DesktopOverlay {
   startCursor(visible: () => boolean, state: () => string, quiet: () => boolean): void {
     this.stopCursor();
     let busy = false;
+    let previous: { window: BrowserWindow; x: number; y: number; state: string; reducedMotion: boolean } | undefined;
     this.cursorTimer = setInterval(async () => {
       if (!visible()) {
         if (!this.marking) for (const window of this.windows.values()) if (!window.isDestroyed()) window.hide();
@@ -86,11 +88,16 @@ export class DesktopOverlay {
         for (const [id, other] of this.windows) {
           if (id !== display.id && !other.isDestroyed()) other.hide();
         }
-        window.showInactive();
-        window.webContents.send("tutor:position", {
+        const position = {
           x: point.x - display.bounds.x + 17, y: point.y - display.bounds.y + 21,
           state: state(), reducedMotion: quiet(),
-        });
+        };
+        if (window.isVisible() && previous?.window === window && previous.x === position.x &&
+            previous.y === position.y && previous.state === position.state &&
+            previous.reducedMotion === position.reducedMotion) return;
+        if (!window.isVisible()) window.showInactive();
+        previous = { window, ...position };
+        window.webContents.send("tutor:position", position);
       } catch {
         // The panel remains usable if an overlay cannot be loaded.
       } finally {
@@ -99,7 +106,7 @@ export class DesktopOverlay {
     }, 33);
   }
 
-  async mark(bounds: Bounds, mark: Mark, reducedMotion: boolean, current: () => boolean): Promise<void> {
+  private async drawingWindow(bounds: Bounds, current: () => boolean) {
     const display = screen.getDisplayMatching(bounds);
     this.clearMark();
     const window = await this.window(display);
@@ -108,17 +115,38 @@ export class DesktopOverlay {
     for (const [id, other] of this.windows) {
       if (id !== display.id && !other.isDestroyed()) other.hide();
     }
+    window.showInactive();
+    return { display, window };
+  }
+
+  async mark(bounds: Bounds, mark: Mark, reducedMotion: boolean, current: () => boolean, hold = 3200): Promise<void> {
+    const target = await this.drawingWindow(bounds, current);
+    if (!target) return;
+    const { display, window } = target;
     const cursor = screen.getCursorScreenPoint();
     const origin = !reducedMotion && screen.getDisplayNearestPoint(cursor).id === display.id
       ? { x: cursor.x - display.bounds.x + 17, y: cursor.y - display.bounds.y + 21 } : null;
-    window.showInactive();
     window.webContents.send("tutor:mark", {
       type: mark.type, label: mark.label, reducedMotion, origin,
       x: bounds.x - display.bounds.x + bounds.width * mark.x,
       y: bounds.y - display.bounds.y + bounds.height * mark.y,
       width: bounds.width * mark.width, height: bounds.height * mark.height,
     });
-    this.markerTimer = setTimeout(() => this.clearMark(), 3200);
+    this.markerTimer = setTimeout(() => this.clearMark(), hold);
+  }
+
+  async illustrate(bounds: Bounds, region: Bounds, diagram: StudyDiagram, reducedMotion: boolean,
+    current: () => boolean): Promise<void> {
+    const target = await this.drawingWindow(bounds, current);
+    if (!target) return;
+    const { display, window } = target;
+    window.webContents.send("tutor:diagram", {
+      diagram, reducedMotion,
+      x: bounds.x - display.bounds.x + bounds.width * region.x,
+      y: bounds.y - display.bounds.y + bounds.height * region.y,
+      width: bounds.width * region.width, height: bounds.height * region.height,
+    });
+    this.markerTimer = setTimeout(() => this.clearMark(), 15_000);
   }
 
   clearMark(): void {
@@ -127,6 +155,7 @@ export class DesktopOverlay {
     for (const window of this.windows.values()) {
       if (!window.isDestroyed() && !window.webContents.isLoading()) {
         window.webContents.send("tutor:mark", null);
+        window.webContents.send("tutor:diagram", null);
         window.webContents.send("tutor:position", null);
         window.hide();
       }

@@ -14,7 +14,7 @@
 <body>
 <a class="skip" href="#question">Skip to tutor</a>
 <div class="notch" id="notch" hidden>
-  <button type="button" id="notch-toggle" class="notch-trigger" aria-label="Open Omni Tutor dashboard"
+  <button type="button" id="notch-toggle" class="notch-trigger" aria-label="Open Omni Tutor companion"
     aria-expanded="false" aria-controls="notch-dashboard"></button>
 </div>
 <div class="app" id="notch-dashboard">
@@ -41,6 +41,7 @@
       </nav>
       <button type="button" id="expand" aria-label="Open workspace" title="Open workspace">↗</button>
     </header>
+    <header class="companion-bar"><strong>Omni</strong><button type="button" id="companion-dashboard" class="quiet">Dashboard</button></header>
     <div class="pages">
       <section id="overview-page" class="page notch-overview" hidden>
         <div class="notch-hero">
@@ -49,7 +50,7 @@
         </div>
         <div class="notch-actions" aria-label="Study actions">
           <button type="button" id="notch-screen"><span class="notch-action-icon" aria-hidden="true">▣</span><span><strong>Ask with a screenshot</strong><small>Open local screen capture</small></span></button>
-          <button type="button" id="notch-reason"><span class="notch-action-icon" aria-hidden="true">◈</span><span><strong>Deep learning</strong><small id="notch-reason-detail">Connect your ChatGPT plan</small></span></button>
+          <button type="button" id="notch-reason"><span class="notch-action-icon" aria-hidden="true">◈</span><span><strong>Frontier</strong><small id="notch-reason-detail">Connect your ChatGPT plan</small></span></button>
         </div>
         <dl class="notch-facts">
           <div><dt>Tutor</dt><dd id="notch-provider">Offline demo</dd></div>
@@ -91,6 +92,7 @@
                 <button type="button" class="tool" id="screen-button" aria-expanded="false"><span aria-hidden="true">▣</span> Screen</button>
                 <div class="spacer"></div>
                 <button type="button" class="stop" id="stop" hidden>Stop</button>
+                <button type="button" class="primary" id="next-study" hidden>Next step</button>
                 <button type="submit" class="primary" id="send">Ask <span aria-hidden="true">↗</span></button>
               </div>
               <div class="wave" id="wave" aria-hidden="true" hidden><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
@@ -100,8 +102,7 @@
               <label for="display-select">Share a whole display</label>
               <div class="display-row"><select id="display-select"></select><button type="button" id="capture-display">Capture</button></div>
             </div>
-            <footer class="conversation-foot"><span id="turn-label">Offline demo · Deep learning</span><button type="button" class="quiet" id="change-mode">Change mode</button></footer>
-            <div id="modes" class="capture-selector" hidden><label for="inline-mode">Response depth</label><select id="inline-mode"><option value="deep">Deep learning</option><option value="fast">Fast</option></select><label for="inline-provider">Provider</label><select id="inline-provider"><option value="demo">Offline demo</option><option value="ollama">Ollama · local</option></select></div>
+            <footer class="conversation-foot"><span id="turn-label">Ollama</span><div class="route-toggle" role="group" aria-label="Answer provider"><button type="button" data-route="local" aria-pressed="true">Local</button><button type="button" data-route="frontier" aria-pressed="false">Frontier</button></div></footer>
           </section>
         </div>
       </section>
@@ -114,21 +115,21 @@
         <div class="settings-block">
           <h2>Tutoring</h2>
           <label class="row"><span>Local provider <small>Use the offline demo or a model running on this computer.</small></span><select id="provider"><option value="demo">Offline demo</option><option value="ollama">Ollama · local</option></select></label>
-          <label class="row"><span>Response depth <small>Start with a quick explanation or work through the reasoning.</small></span><select id="mode"><option value="deep">Deep learning</option><option value="fast">Fast</option></select></label>
-          <div class="row"><label for="model">Ollama model for Deep learning <small id="model-status">Discover the models already installed on this device.</small></label><div class="display-row"><select id="model"></select><button type="button" id="refresh-models">Refresh</button></div></div>
-          <label class="row"><span>Ollama model for Fast mode</span><select id="fastModel"></select></label>
+          <label class="row"><span>Answer provider <small>Frontier uses your ChatGPT plan.</small></span><select id="route"><option value="local">Local</option><option value="frontier">Frontier</option></select></label>
+          <div class="row"><label for="model">Local Ollama model <small id="model-status">Discover the models already installed on this device.</small></label><div class="display-row"><select id="model"></select><button type="button" id="refresh-models">Refresh</button></div></div>
           <div class="row"><span>Voice input</span><span id="voice-engine"></span></div>
-          <label class="row"><span>Speak responses <small>Uses the default installed Windows voice.</small></span><input type="checkbox" id="speak"></label>
+          <label class="row"><span>Speak typed responses <small>Hotkey responses are always spoken. Narration uses Kokoro when installed.</small></span><input type="checkbox" id="speak"></label>
         </div>
         <div class="settings-block">
-          <h2>ChatGPT reasoning</h2>
+          <h2>Frontier · ChatGPT</h2>
           <div class="row"><div><span id="account-state">Disconnected</span><small>No Platform API key is used.</small></div><div class="display-row">
             <button type="button" id="connect-chatgpt">Continue with ChatGPT</button><button type="button" id="cancel-chatgpt" hidden>Cancel</button>
             <button type="button" id="disconnect-chatgpt" hidden>Disconnect</button><button type="button" id="usage-chatgpt" hidden>Manage usage</button>
           </div></div>
           <p id="account-feedback" class="notice" role="status" hidden></p>
           <div class="row"><label for="chatgptModel">Reasoning model from your plan</label><div class="display-row"><select id="chatgptModel"></select><button type="button" id="refresh-chatgpt">Refresh</button></div></div>
-          <label class="row"><span>Use my ChatGPT plan <small>Review each question and any hotkey screenshot before sending. Uses your plan allowance or available credits.</small></span><input type="checkbox" id="cloudConsent"></label>
+          <label class="row"><span>Use my ChatGPT plan</span><input type="checkbox" id="cloudConsent"></label>
+          <label class="row"><span>Send Frontier questions automatically <small>Sends questions and attached screenshots to OpenAI when Frontier is selected.</small></span><input type="checkbox" id="backgroundConsent"></label>
         </div>
         <div class="settings-block">
           <h2>Appearance and privacy</h2>

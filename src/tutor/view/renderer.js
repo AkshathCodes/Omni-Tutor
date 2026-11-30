@@ -9,11 +9,11 @@ const welcome = $('transcript').firstElementChild;
 const statusNames = {
   ready: 'Ready', listening: 'Listening', transcribing: 'Transcribing',
   capturing: 'Capturing', thinking: 'Thinking', responding: 'Responding', speaking: 'Speaking',
+  waiting: 'Waiting for you',
 };
 let state;
 let sender;
 let activePage = isNotch ? 'overview' : 'tutor';
-let isExpanded = false;
 let overviewKey;
 let activeText;
 let renderedTurns;
@@ -21,6 +21,7 @@ let selectedImage;
 let loadedImage;
 let modelCache = [];
 let audio;
+let spokenPending;
 
 function text(element, value) {
   if (element.textContent !== value) element.textContent = value;
@@ -43,7 +44,6 @@ function showOptions(id, open) {
     $('capture-options').hidden = id !== 'capture-options' || !open;
     $('screen-button').setAttribute('aria-expanded', String(!$('capture-options').hidden));
   }
-  if (id === 'modes' || open) $('modes').hidden = id !== 'modes' || !open;
 }
 function renderTheme() {
   if (!state) return;
@@ -77,11 +77,9 @@ function setOptions(element, values, selected) {
 }
 function modelOptions() {
   if (!state) return;
-  for (const id of ['model', 'fastModel']) {
-    const selected = state.settings[id];
-    const items = [...new Set([selected, ...modelCache])].filter(Boolean);
-    setOptions($(id), items.map(model => ({ label: model, value: model })), selected);
-  }
+  const selected = state.settings.model;
+  const items = [...new Set([selected, ...modelCache])].filter(Boolean);
+  setOptions($('model'), items.map(model => ({ label: model, value: model })), selected);
 }
 async function refreshModels() {
   text($('model-status'), 'Checking local Ollama…');
@@ -161,23 +159,20 @@ function apply(next) {
   document.documentElement.dataset.capture = String(!!capture);
   if (isNotch) {
     document.documentElement.dataset.notch = next.notchOpen ? 'open' : 'closed';
+    document.documentElement.dataset.companion = String(!!next.notchCompanion);
     $('notch-toggle').setAttribute('aria-expanded', String(!!next.notchOpen));
-    $('notch-toggle').setAttribute('aria-label', next.notchOpen ? 'Collapse Omni Tutor' : 'Open Omni Tutor dashboard');
+    $('notch-toggle').setAttribute('aria-label', next.notchOpen ? 'Collapse Omni Tutor' : 'Open Omni Tutor companion');
     $('notch-toggle').disabled = !!next.panelOpening;
-    if (next.notchOpen && !isExpanded) {
-      if (next.hotkeyOwner !== undefined) showPage('tutor');
-      else {
-        showPage('overview');
-        $('notch-start').focus();
-      }
+    if (next.notchOpen && (!previous?.notchOpen || previous.notchCompanion !== next.notchCompanion)) {
+      showPage(next.notchCompanion ? 'tutor' : 'overview');
+      if (next.hotkeyOwner === undefined) $(next.notchCompanion ? 'question' : 'notch-start').focus();
     }
-    isExpanded = !!next.notchOpen;
   }
   const hotkey = sender !== undefined && next.hotkeyOwner === sender;
   if (hotkey && previous?.hotkeyOwner !== sender) showPage('tutor');
-  const cloud = hotkey || (settings.mode === 'deep' && settings.cloudConsent);
+  const cloud = settings.route === 'frontier';
   const demo = !cloud && settings.provider === 'demo';
-  const providerName = cloud ? 'ChatGPT reasoning' : demo ? 'Offline demo' : 'Ollama · local';
+  const providerName = cloud ? 'Frontier · ChatGPT' : demo ? 'Local · Offline demo' : 'Local · Ollama';
   const account = next.chatgpt ?? { status: 'disconnected' };
   const connected = account.status === 'connected';
   const connecting = account.status === 'connecting';
@@ -197,8 +192,8 @@ function apply(next) {
   $('cloudConsent').disabled = !settings.cloudConsent && (!connected || !account.sharing || !catalog.length);
   text($('notch-reason-detail'), !connected ? 'Connect your ChatGPT plan' :
     !account.sharing || !settings.cloudConsent ? 'Set up your reasoning model' : 'Use your ChatGPT subscription');
-  $('send').firstChild.textContent = !hotkey && cloud ? 'Review ' : 'Ask ';
-  const turnActive = ['thinking', 'responding', 'speaking'].includes(status);
+  $('send').firstChild.textContent = 'Ask ';
+  const turnActive = ['thinking', 'responding', 'speaking', 'waiting'].includes(status);
   const recording = microphone !== null && microphone === sender;
   const busy = status !== 'ready';
   const set = (id, property, value) => { if ($(id)[property] !== value) $(id)[property] = value; };
@@ -211,13 +206,20 @@ function apply(next) {
   }
   text($('provider-indicator'), providerName);
   text($('notch-provider'), providerName);
-  text($('turn-label'), (demo ? 'Offline demo' : cloud ? (settings.chatgptModel || 'ChatGPT plan') : (settings.mode === 'fast' ? settings.fastModel : settings.model)) + ' · ' + (hotkey ? 'Screen tutoring' : settings.mode === 'fast' ? 'Fast' : 'Deep learning'));
+  text($('turn-label'), demo ? 'Offline demo' : cloud ? (settings.chatgptModel || 'ChatGPT plan') : settings.model);
+  for (const button of document.querySelectorAll('[data-route]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.route === settings.route));
+    button.disabled = busy;
+  }
   $('status').dataset.state = status;
-  text($('status-text'), statusNames[status] ?? 'Ready');
+  text($('status-text'), next.study ? 'Step ' + next.study.current :
+    statusNames[status] ?? 'Ready');
   text($('error'), error);
   $('error').hidden = !error;
   $('stop').hidden = !turnActive && status !== 'transcribing' && !(hotkey && busy);
-  $('send').disabled = busy || (hotkey && !!capture && loadedImage !== capture.id);
+  $('next-study').hidden = !next.study?.waiting || next.study.owner !== sender;
+  $('send').hidden = !!next.study;
+  $('send').disabled = busy || (!!capture?.attached && loadedImage !== capture.id);
   $('new-session').disabled = busy;
   $('notch-new-session').disabled = busy;
   $('screen-button').disabled = busy;
@@ -229,10 +231,8 @@ function apply(next) {
   $('capture-window').title = next.hasTarget ? '' : 'Invoke the companion while the study window is active.';
   $('capture-display').disabled = busy || !next.displays.length;
   setOptions($('display-select'), next.displays.map(d => ({ value: String(d.id), label: d.label })));
-  for (const id of ['provider', 'mode', 'theme']) set(id, 'value', settings[id]);
-  set('inline-mode', 'value', settings.mode);
-  set('inline-provider', 'value', settings.provider);
-  for (const id of ['speak', 'remember', 'reducedMotion', 'cloudConsent']) set(id, 'checked', settings[id]);
+  for (const id of ['provider', 'route', 'theme']) set(id, 'value', settings[id]);
+  for (const id of ['speak', 'remember', 'reducedMotion', 'cloudConsent', 'backgroundConsent']) set(id, 'checked', settings[id]);
   text($('settings-hotkey'), next.shortcutAvailable ? 'Hold Ctrl + Shift + Space' : 'Shortcut unavailable');
   text($('voice-engine'), next.whisperAvailable ? 'Whisper Tiny · English, on device' : 'Windows speech · on device');
   modelOptions();
@@ -261,7 +261,7 @@ function apply(next) {
   $('clear-capture').hidden = !capture;
   $('shared-context').hidden = !capture;
   text($('shared-name'), capture ? (capture.attached ?
-    (hotkey ? 'Review before sharing · ' : cloud ? 'Local only · ' : 'Attached · ') : 'Used · ') + capture.name : '');
+    (cloud ? 'Frontier · ' : 'Attached · ') : 'Used · ') + capture.name : '');
   text($('material-title'), capture ? 'Screenshot preview' : 'Force components');
   text($('material-type'), capture ? 'Single frame' : 'Sample lesson');
   text($('material-detail'), capture ? capture.name : 'Mechanics · Vectors');
@@ -281,6 +281,7 @@ function apply(next) {
   }
   if (activePage === 'sessions') renderSessions();
   if (activePage === 'overview') renderOverview();
+  maybeSubmitSpokenQuestion();
 }
 function activeParagraph() {
   if (!activeText) {
@@ -301,7 +302,6 @@ async function submitQuestion(question) {
   $('question').value = '';
   $('send').disabled = true;
   showOptions('capture-options', false);
-  showOptions('modes', false);
   const accepted = await invoke(bridge.ask(question));
   if (accepted === false && !$('question').value) $('question').value = previous || question;
   $('send').disabled = state.status !== 'ready';
@@ -309,18 +309,15 @@ async function submitQuestion(question) {
 
 function ask(question) {
   if (!question.trim() || !state || state.status !== 'ready') return;
-  const hotkey = state.hotkeyOwner === sender && sender !== undefined;
-  if (hotkey && state.capture && loadedImage !== state.capture.id) return;
-  if (hotkey || state.settings.mode !== 'deep' || !state.settings.cloudConsent) {
-    submitQuestion(question);
-    return;
-  }
-  if (state.chatgpt?.status !== 'connected' || !state.chatgpt.sharing || !state.chatgptModels?.length) {
-    showPage('settings');
-    $(state.chatgpt?.sharing ? (state.chatgptModels?.length ? 'cloudConsent' : 'refresh-chatgpt') : 'connect-chatgpt').focus();
-    return;
-  }
+  if (state.capture?.attached && loadedImage !== state.capture.id) return;
   void submitQuestion(question);
+}
+function maybeSubmitSpokenQuestion() {
+  if (!spokenPending || audio || state?.status !== 'ready' ||
+      (state.capture?.attached && loadedImage !== state.capture.id)) return;
+  const question = spokenPending;
+  spokenPending = undefined;
+  if (state.hotkeyOwner === sender && state.capture?.attached) ask(question);
 }
 $('compose').addEventListener('submit', event => {
   event.preventDefault();
@@ -329,6 +326,7 @@ $('compose').addEventListener('submit', event => {
 $('capture-preview').addEventListener('load', () => {
   loadedImage = selectedImage;
   if (state?.status === 'ready') $('send').disabled = false;
+  maybeSubmitSpokenQuestion();
 });
 $('question').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -343,7 +341,9 @@ for (const button of document.querySelectorAll('[data-page]')) {
   button.addEventListener('click', () => showPage(button.dataset.page));
 }
 $('screen-button').addEventListener('click', () => showOptions('capture-options', $('capture-options').hidden));
-$('change-mode').addEventListener('click', () => showOptions('modes', $('modes').hidden));
+for (const button of document.querySelectorAll('[data-route]')) {
+  button.addEventListener('click', () => invoke(bridge.settings({ route: button.dataset.route })));
+}
 $('capture-window').addEventListener('click', () => {
   showOptions('capture-options', false);
   invoke(bridge.capture({ kind: 'window' }));
@@ -381,12 +381,12 @@ for (const [id, action] of Object.entries({
 $('open-float').addEventListener('click', () => invoke(bridge.window('float')));
 $('expand').addEventListener('click', () => invoke(bridge.window('open')));
 $('notch-toggle').addEventListener('click', () => invoke(bridge.window('float')));
+$('companion-dashboard').addEventListener('click', () => invoke(bridge.window('dashboard')));
 $('notch-start').addEventListener('click', () => {
   showPage('tutor');
   $('question').focus();
 });
-$('notch-screen').addEventListener('click', async () => {
-  await invoke(bridge.settings({ mode: 'fast' }));
+$('notch-screen').addEventListener('click', () => {
   showPage('tutor');
   showOptions('capture-options', true);
   $('capture-window').focus();
@@ -398,15 +398,16 @@ $('notch-reason').addEventListener('click', async () => {
     $(state.chatgpt?.sharing ? (state.chatgptModels?.length ? 'cloudConsent' : 'refresh-chatgpt') : 'connect-chatgpt').focus();
     return;
   }
-  await invoke(bridge.settings({ mode: 'deep' }));
+  await invoke(bridge.settings({ route: 'frontier' }));
   showPage('tutor');
   $('question').focus();
 });
 $('stop').addEventListener('click', () => { cancelMic(); invoke(bridge.stop()); });
-for (const id of ['provider', 'mode', 'theme', 'model', 'fastModel', 'speak', 'remember', 'reducedMotion', 'cloudConsent', 'chatgptModel', 'inline-mode', 'inline-provider']) {
+$('next-study').addEventListener('click', () => invoke(bridge.nextStudy()));
+for (const id of ['provider', 'route', 'theme', 'model', 'speak', 'remember', 'reducedMotion', 'cloudConsent', 'chatgptModel', 'backgroundConsent']) {
   $(id).addEventListener('change', event => {
     const element = event.target;
-    invoke(bridge.settings({ [id.replace('inline-', '')]: element.type === 'checkbox' ? element.checked : element.value }));
+    invoke(bridge.settings({ [id]: element.type === 'checkbox' ? element.checked : element.value }));
   });
 }
 
@@ -446,8 +447,8 @@ async function stopped(recording) {
     if (audio !== recording || recording.cancelled) return;
     const words = await bridge.transcribe(pcm.buffer);
     if (words && !recording.cancelled) {
-      $('question').value = words;
-      $('question').focus();
+      if (recording.hotkey) spokenPending = words;
+      else { $('question').value = words; $('question').focus(); }
     }
   } catch {
     text($('error'), 'The recording could not be read. Try again or type your question.');
@@ -456,6 +457,7 @@ async function stopped(recording) {
     if (audio === recording) {
       audio = null;
       await bridge.microphone(false);
+      maybeSubmitSpokenQuestion();
     }
   }
 }
@@ -524,7 +526,6 @@ window.addEventListener('pagehide', cancelMic);
 window.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
   if (!$('capture-options').hidden) showOptions('capture-options', false);
-  else if (!$('modes').hidden) showOptions('modes', false);
   else if (audio || !$('stop').hidden) { cancelMic(); invoke(bridge.stop()); }
   else if (isNotch && isExpanded) invoke(bridge.window('dismiss'));
 });

@@ -31,29 +31,49 @@ model download was needed. Electron 45.5.0 is pinned. [Electron releases](https:
   [Clicky companion source](https://github.com/farzaa/clicky/blob/main/leanring-buddy/CompanionManager.swift)
 - **Windows surface selection.** `windows.ts` registers one Win32 hotkey and watches the
   registered keys for release while held. It records the foreground HWND on activation and
-  captures that window with Win32 PrintWindow. Manual capture can select a window or display.
+  captures that window with Win32 PrintWindow in full-content mode so composited windows such
+  as Windows Terminal can be read. Manual capture can select a window or display.
   Before drawing an automatic mark, the app checks the foreground window, pixels, and geometry.
   Foreground and capture checks run in the same Win32 capture process. Renderers fetch the JPEG
   once per capture ID and receive capture metadata in subsequent state updates.
 - **Providers.** The offline demo, fixed-loopback Ollama adapter, and official ChatGPT DevKit
-  share a streaming turn model. Ollama validates that a model resolves to an installed weights
+  share a structured tutoring prompt and streaming turn model. The Local and Frontier toggle
+  selects the provider independently of the question's teaching depth. Ollama validates that a model resolves to an installed weights
   blob before sending conversation content. ChatGPT discovery and OpenAI inference are
   user-driven. A native confirmation approves one question and, for a hotkey turn, one JPEG.
   The cloud connection stays in the main process. Screen turns return an explanation and an
-  optional mark with validated coordinates.
+  optional mark with validated coordinates. Frontier uses low reasoning effort for ordinary
+  turns and medium for explicitly guided lessons. Voice playback is local.
   Direct pointing commands first try a unique exact accessibility name in the captured
   HWND. A successful lookup draws the mark locally without model inference. Pixel checks
   use the exact labeled region and surrounding pixels for this path. Cloud marks verify
-  the full screenshot because the rest of the image can inform the model's choice.
+  the full screenshot because the rest of the image can inform the model's choice. On a
+  verified frame, a nearby exact accessibility label can refine a circle, box, or underline
+  without another inference request.
 - **Speech and visual feedback.** Chromium records at most 30 seconds and converts the audio
   to 16 kHz PCM. A deterministic energy check skips silent input. The optional Whisper Tiny
   English model runs locally on the CPU with WAV over stdin. Windows System.Speech provides
-  local fallback and speaks responses using the installed Windows voice. Annotations
+  local fallback recognition and prefers an installed female Windows voice for responses. Annotations
   use normalized bounds, a frame ID, a freshness window, and a confidence threshold. Renderer
-  output uses text nodes, and visual types are allowlisted.
+  output uses text nodes, and visual types are allowlisted. Speech can start while the mark
+  is being verified. The cursor skips IPC updates when its position and state are unchanged.
 - **Persistence.** `store.ts` validates data loaded from JSON and atomically replaces the settings
   file. Saving conversation text is off by default. The default Windows profile uses Local AppData. OAuth credentials and optional history use
   Electron safeStorage and Windows DPAPI. No central service is required.
+
+## HeyClicky behavior studied
+
+| Public behavior | Omni Tutor implementation |
+| --- | --- |
+| Hold the shortcut for screen-aware voice help. The top notch holds chat and settings. [HeyClicky for Windows](https://www.heyclicky.com/for-windows) | Capture the foreground window on press, show listening near the cursor, and open the request preview on release. |
+| Move the companion toward the target and speak the explanation. [Open-source Clicky overlay](https://github.com/farzaa/clicky/blob/main/leanring-buddy/OverlayWindow.swift) | Bind returned coordinates to the approved screenshot and verify the window before drawing an overlay. |
+| Present a guided walkthrough in steps. [HeyClicky changelog](https://www.heyclicky.com/changelog) | Present and narrate the first complete teaching step while the same ChatGPT request generates the rest. Advance with Next step. Each step can draw on the page or show a temporary click-through illustration. |
+
+The earlier Clicky source describes its capture, reasoning, speech, and overlay pipeline. The
+maintainer describes subsequent HeyClicky development as private. The table uses public
+behavior for the current product. [Clicky README](https://github.com/farzaa/clicky)
+
+Omni checks the original window's identity, geometry and the pixels under a guided drawing before putting ink on screen. Windows samples the drawing region for occlusion. A separate canvas uses renderers for sequences, pressure gradients, and sketches with bounded shapes and text. Guided narration uses local Windows speech with sentence pauses and small pacing changes.
 
 ## Later phases
 

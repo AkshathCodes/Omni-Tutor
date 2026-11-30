@@ -1,10 +1,75 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { validateAnnotation, sameBounds, lessonPrompt, screenCommand } = require('../dist/tutor/contracts');
+const { validateAnnotation, sameBounds, lessonPrompt, screenCommand, wantsCurrentScreen, alignMarkToLabel } = require('../dist/tutor/contracts');
 const { streamOllama, localModelCapabilities } = require('../dist/tutor/providers');
+const { isStudyRequest, readStudySteps, StudyFeed, StudyStream, presentStudy } = require('../dist/tutor/study');
 
 const frame = { id: 'lesson-1', capturedAt: 1000, size: { width: 800, height: 600 } };
+
+test('guided streaming presents a validated step before the rest of the response', async () => {
+  const first = { title: 'First step', explanation: 'A formula can contain braces: {x}.', narration: 'Say "x".', mark: null,
+    diagram: { kind: 'flow', title: 'From force to pressure', labels: ['Force', 'Area', 'Pressure'] } };
+  const second = { ...first, title: 'Second step', diagram: { ...first.diagram, kind: 'script' } };
+  const feed = new StudyFeed();
+  const stream = new StudyStream(step => feed.push(step));
+  const waiting = feed.next();
+  for (const character of '{"steps":[' + JSON.stringify(first)) stream.push(character);
+  assert.deepEqual(await waiting, first);
+  for (const character of ', ' + JSON.stringify(second) + ']}') stream.push(character);
+  stream.complete(readStudySteps([first, second]));
+  feed.finish();
+  const last = await feed.next();
+  assert.equal(last.title, second.title);
+  assert.equal(last.diagram, undefined);
+  assert.equal(await feed.next(), undefined);
+  const sketch = { kind: 'sketch', title: 'Weight', items: [
+    { shape: 'arrow', color: 'amber', x: .5, y: .4, toX: .5, toY: .9, text: '' },
+  ] };
+  assert.deepEqual(readStudySteps([first, { ...second, diagram: sketch }])[1].diagram, sketch);
+  assert.equal(readStudySteps([first, { ...second,
+    diagram: { ...sketch, items: [{ ...sketch.items[0], toY: 1.1 }] } }])[1].diagram, undefined);
+});
 const mark = { type: 'circle', frameId: frame.id, x: .4, y: .3, width: .2, height: .2, confidence: .9, label: 'Angle' };
+
+test('screen lessons validate structured steps and wait between narrated steps', async () => {
+  assert.equal(isStudyRequest('Walk me through it step by step with voice'), true);
+  assert.equal(isStudyRequest('Explain atmospheric pressure through a detailed model'), true);
+  assert.equal(isStudyRequest('Circle the horizontal arrow'), false);
+  const first = { title: 'Choose the surface', explanation: 'Use the contact area.',
+    narration: 'The relevant area is where the object touches the floor.', mark: null };
+  const next = { ...first, title: 'Calculate' };
+  assert.throws(() => readStudySteps([first]), /two to six/);
+  assert.throws(() => readStudySteps([first, { ...next, narration: '' }]), /unreadable/);
+  const steps = readStudySteps([first, next]);
+  const controller = new AbortController();
+  const events = [];
+  const feed = () => {
+    const queued = new StudyFeed();
+    steps.forEach(step => queued.push(step));
+    queued.finish();
+    return queued;
+  };
+  let advance;
+  const playback = presentStudy(feed(), controller.signal, async step => { events.push(step.title); },
+    () => new Promise(resolve => { advance = resolve; }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, [first.title]);
+  advance();
+  await playback;
+  assert.deepEqual(events, [first.title, next.title]);
+  await assert.rejects(presentStudy(feed(), controller.signal, async () => { controller.abort(); },
+    async () => assert.fail('Canceled narration cannot advance.')), { name: 'AbortError' });
+});
+
+test('screen questions require a current image while ordinary subject questions do not', () => {
+  for (const question of ["What's on my screen right now?", 'Explain what is going on here',
+    'Explain what is on my screen and what atmospheric pressure is.', 'Circle Run.']) {
+    assert.equal(wantsCurrentScreen(question), true, question);
+  }
+  for (const question of ['What is atmospheric pressure?', 'How do screen readers work?', 'What can you do for me?']) {
+    assert.equal(wantsCurrentScreen(question), false, question);
+  }
+});
 
 test('annotation validation rejects stale, uncertain and out-of-frame marks', () => {
   assert.deepEqual(validateAnnotation(mark, frame, 1200), mark);
@@ -16,12 +81,29 @@ test('annotation validation rejects stale, uncertain and out-of-frame marks', ()
   assert.equal(validateAnnotation(mark, null, 1200), null);
 });
 
-test('geometry rejects changes and tutoring modes retain untrusted-content boundaries', () => {
+test('a nearby exact label can refine a shape without moving it to an unrelated element', () => {
+  const label = { x: .4, y: .31, width: .035, height: .05 };
+  const offset = { ...mark, x: .43, y: .34, width: .038, height: .05 };
+  const circle = alignMarkToLabel(offset, label, frame);
+  assert.ok(circle.x < label.x && circle.y < label.y);
+  assert.ok(circle.x + circle.width > label.x + label.width);
+  assert.ok(circle.y + circle.height > label.y + label.height);
+  const underline = alignMarkToLabel({ ...offset, type: 'underline' }, label, frame);
+  assert.ok(underline.y > label.y + label.height);
+  assert.ok(underline.x <= label.x);
+  for (const invalid of [null, { ...label, x: .8 }, { ...label, width: .8 }, { ...label, height: 0 }]) {
+    assert.equal(alignMarkToLabel(offset, invalid, frame), offset);
+  }
+  const pointer = { ...offset, type: 'pointer' };
+  assert.equal(alignMarkToLabel(pointer, label, frame), pointer);
+});
+
+test('geometry rejects changes and the prompt retains untrusted-content boundaries', () => {
   const rect = { x: -400, y: 25, width: 600, height: 500 };
   assert.equal(sameBounds(rect, { ...rect }), true);
   assert.equal(sameBounds(rect, { ...rect, x: -401 }), false);
-  assert.match(lessonPrompt('deep'), /untrusted/i);
-  assert.notEqual(lessonPrompt('fast'), lessonPrompt('deep'));
+  assert.match(lessonPrompt(), /untrusted/i);
+  assert.match(lessonPrompt(true), /mark_region/);
 });
 
 test('recognizes only explicit local pointing commands with bounded labels', () => {

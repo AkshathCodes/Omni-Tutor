@@ -13,7 +13,7 @@ Omni Tutor opens with an offline demo. It has no telemetry, Platform API key set
 
 - The offline demo makes no model requests. Ollama runs as a separate local process at `127.0.0.1:11434`. The app checks for installed GGUF weights and rejects remote tags and aliases before dispatching a question. [Ollama cloud documentation](https://docs.ollama.com/cloud)
 - ChatGPT sign-in opens the official browser OAuth flow. The flow exchanges authorization data with OpenAI and uses an opaque installation ID. The account identity and tokens are stored on this device. The app keeps the identity out of its renderer and omits the stored email from browser sign-in links.
-- Each ChatGPT turn requires confirmation in a Windows dialog. The request sends the approved question, fixed tutor instructions, and the chosen model with `store: false`. A hotkey turn adds exactly the approved active-window JPEG. Ordinary Deep learning questions send text only. Raw audio, earlier turns, window titles, and inherited SDK headers stay out of the inference request. [ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
+- Frontier sends the current question and one attached JPEG after you enable automatic sending in Settings. It uses the chosen model with `store: false`. Raw audio and earlier turns stay on your device.
 - **Disconnect** removes local tokens and attempts remote revocation. The SDK may retain an encrypted account registration and a separate random installation ID locally for reconnection. ChatGPT determines model eligibility and whether an approved request uses plan allowance or available credits.
 
 ## Local storage

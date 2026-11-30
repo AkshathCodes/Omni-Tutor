@@ -52,3 +52,4 @@ html,body { margin: 0; overflow: hidden; background: transparent; }
 @keyframes show { from { opacity: .1; } to { opacity: 1; } }
 @keyframes pulse { to { transform: scale(1.16); } }
 @media (prefers-reduced-motion: reduce) { #mark, #buddy, .buddy-pointer { animation: none !important; transition: none !important; } }
+#diagram { position: absolute; inset: 0 auto auto 0; pointer-events: none; border-radius: 14px; }

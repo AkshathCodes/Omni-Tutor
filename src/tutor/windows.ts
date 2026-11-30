@@ -100,8 +100,12 @@ using System.Runtime.InteropServices;
 public static class TutorWindow {
   [StructLayout(LayoutKind.Sequential)]
   public struct Rect { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct Point { public int X, Y; }
   [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -144,6 +148,17 @@ function Test-SameTarget($before, $after) {
     $after.physical.x -eq $before.physical.x -and $after.physical.y -eq $before.physical.y -and
     $after.physical.width -eq $before.physical.width -and $after.physical.height -eq $before.physical.height
 }
+function Test-VisibleRegion([IntPtr]$hwnd, $rect, $region) {
+  $point = [TutorWindow+Point]::new()
+  foreach ($y in 0.06, 0.27, 0.5, 0.73, 0.94) {
+    $point.Y = [int][Math]::Floor($rect.y + $rect.height * ($region.y + $region.height * $y))
+    foreach ($x in 0.06, 0.27, 0.5, 0.73, 0.94) {
+      $point.X = [int][Math]::Floor($rect.x + $rect.width * ($region.x + $region.width * $x))
+      if ([TutorWindow]::GetAncestor([TutorWindow]::WindowFromPoint($point), 2) -ne $hwnd) { return $false }
+    }
+  }
+  return $true
+}
 if ($request.kind -eq 'window') {
   $hwnd = [IntPtr]([long]$request.handle)
   $target = Get-Target $hwnd
@@ -151,6 +166,7 @@ if ($request.kind -eq 'window') {
   if (!$target -or $target.owner -ne $request.owner -or
       ([TutorWindow]::GetWindowDisplayAffinity($hwnd, [ref]$affinity) -and $affinity)) { throw 'Unavailable window' }
   if ($request.foreground -and [TutorWindow]::GetForegroundWindow() -ne $hwnd) { throw 'Window is not foreground' }
+  if ($request.visibleRegion -and !(Test-VisibleRegion $hwnd $target.physical $request.visibleRegion)) { throw 'Drawing region is covered' }
   $real = [TutorWindow+Rect]::new()
   if (![TutorWindow]::GetWindowRect($hwnd, [ref]$real)) { throw 'Missing window rectangle' }
   $rect = @{ x = $real.Left; y = $real.Top; width = ($real.Right - $real.Left); height = ($real.Bottom - $real.Top) }
@@ -166,7 +182,12 @@ try {
   $physical = $rect
   if ($request.kind -eq 'window') {
     $dc = $graphics.GetHdc()
-    try { if (![TutorWindow]::PrintWindow($hwnd, $dc, 0)) { throw 'Capture unavailable' } }
+    try {
+      # PW_RENDERFULLCONTENT includes the composited content of apps such as Windows Terminal.
+      if (![TutorWindow]::PrintWindow($hwnd, $dc, 2) -and ![TutorWindow]::PrintWindow($hwnd, $dc, 0)) {
+        throw 'Capture unavailable'
+      }
+    }
     finally { $graphics.ReleaseHdc($dc) }
     if (!(Test-SameTarget $target (Get-Target $hwnd))) { throw 'Window changed' }
     $physical = $target.physical
@@ -219,7 +240,8 @@ try {
     if ($colors.Count -lt 2) { throw 'Capture returned a blank image' }
     $result.Save($memory, [Drawing.Imaging.ImageFormat]::Jpeg)
     if ($request.foreground -and [TutorWindow]::GetForegroundWindow() -ne $hwnd) { throw 'Window lost foreground' }
-    if (($request.foreground -or $request.label) -and !(Test-SameTarget $target (Get-Target $hwnd))) { throw 'Window changed' }
+    if (($request.foreground -or $request.label -or $request.visibleRegion) -and !(Test-SameTarget $target (Get-Target $hwnd))) { throw 'Window changed' }
+    if ($request.visibleRegion -and !(Test-VisibleRegion $hwnd $target.physical $request.visibleRegion)) { throw 'Drawing region became covered' }
     [pscustomobject]@{
       name = $name; physical = $physical; width = $result.Width; height = $result.Height
       jpeg = [Convert]::ToBase64String($memory.ToArray()); labelBounds = $labelBounds
@@ -233,7 +255,26 @@ $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Speech
 $synth = [System.Speech.Synthesis.SpeechSynthesizer]::new()
-try { $synth.Speak([Console]::In.ReadToEnd()) } finally { $synth.Dispose() }
+try {
+  $female = $synth.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Gender -eq 'Female' }
+  $voice = $female | Where-Object { $_.VoiceInfo.Culture.Name -eq $synth.Voice.Culture.Name } | Select-Object -First 1
+  if (!$voice) { $voice = $female | Select-Object -First 1 }
+  if ($voice) { $synth.SelectVoice($voice.VoiceInfo.Name) }
+  $mode = [Console]::ReadLine()
+  $text = [Console]::In.ReadToEnd()
+  if ($mode -eq 'guided') {
+    $culture = $synth.Voice.Culture.Name
+    $lines = [regex]::Split($text, '(?<=[.!?])\s+(?=[\p{Lu}\d])')
+    $phrases = for ($i = 0; $i -lt $lines.Count; $i++) {
+      $line = [Security.SecurityElement]::Escape($lines[$i])
+      $rate = if ($i -eq 0) { '-6%' } elseif ($lines[$i].Length -gt 115) { '-8%' } else { '+0%' }
+      '<prosody rate="' + $rate + '">' + $line + '</prosody>'
+    }
+    $ssml = '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="' + $culture + '">' +
+      ($phrases -join '<break time="220ms"/>') + '</speak>'
+    $synth.SpeakSsml($ssml)
+  } else { $synth.Speak($text) }
+} finally { $synth.Dispose() }
 `;
 
 const recognize = String.raw`
@@ -257,7 +298,7 @@ function runScript(script: string, input: string, signal: AbortSignal, timeout: 
     const child = execFile(powershell,
       ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
       { signal, timeout, windowsHide: true, maxBuffer: 4_000_000 },
-      (error, stdout) => error ? reject(error) : resolve(stdout.trim()));
+      (error, stdout, stderr) => error ? reject(Object.assign(error, { stderr })) : resolve(stdout.trim()));
     child.stdin?.on("error", () => {});
     child.stdin?.end(input + "\n", "utf8");
   });
@@ -286,7 +327,7 @@ export async function getTarget(
 }
 
 export async function takeCapture(source: ScreenTarget, signal: AbortSignal,
-  options?: { foreground?: boolean; label?: string }): Promise<Capture> {
+  options?: { foreground?: boolean; label?: string; visibleRegion?: Bounds }): Promise<Capture> {
   const display = source.kind === "display" ? screen.getAllDisplays().find(item => item.id === source.target) : null;
   if (source.kind === "display" && !display) throw Error("That display is no longer available.");
   const selected = source.kind === "window"
@@ -321,8 +362,35 @@ export async function takeCapture(source: ScreenTarget, signal: AbortSignal,
   };
 }
 
-export async function speak(text: string, signal: AbortSignal): Promise<void> {
-  await runScript(speakScript, text, signal, 30_000);
+export async function speak(text: string, signal: AbortSignal, slow = false): Promise<void> {
+  signal.throwIfAborted();
+  const directory = process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Omni Tutor", "voice", "kokoro");
+  if (directory) {
+    const python = path.join(directory, "env", "Scripts", "python.exe");
+    const model = path.join(directory, "kokoro-v1.0.onnx");
+    const voices = path.join(directory, "voices-v1.0.bin");
+    if ([python, model, voices].every(file => existsSync(file))) {
+      const script = `import io, sys, winsound, soundfile
+from kokoro_onnx import Kokoro
+text = sys.stdin.buffer.read().decode('utf-8')
+voice = Kokoro(sys.argv[1], sys.argv[2])
+samples, rate = voice.create(text, voice='af_heart', speed=float(sys.argv[3]), lang='en-us')
+with io.BytesIO() as buffer:
+    soundfile.write(buffer, samples, rate, format='WAV', subtype='PCM_16')
+    winsound.PlaySound(buffer.getvalue(), winsound.SND_MEMORY)`;
+      await new Promise<void>((resolve, reject) => {
+        const child = execFile(python, ["-I", "-c", script, model, voices, slow ? "0.95" : "1.05"],
+          { signal, timeout: 45_000, windowsHide: true }, error => {
+            if (error) reject(Error("Kokoro playback failed."));
+            else resolve();
+          });
+        child.stdin?.on("error", () => {});
+        child.stdin?.end(text.trim(), "utf8");
+      });
+      return;
+    }
+  }
+  await runScript(speakScript, (slow ? "guided" : "plain") + "\n" + text, signal, 45_000);
 }
 
 type WhisperFiles = { executable: string; model: string };

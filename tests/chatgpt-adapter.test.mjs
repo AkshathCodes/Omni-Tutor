@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import test from 'node:test';
 import { streamResponse } from '../vendor/siwc-local/dist/responses.js';
+const { ChatGPTConnection } = createRequire(import.meta.url)('../dist/tutor/chatgpt');
 
 const sse = values => new Response(values.map(value => 'data: ' + JSON.stringify(value) + '\n\n').join(''),
   { headers: { 'content-type': 'text/event-stream' } });
 const options = {
-  model: 'gpt-6.2-sol',
+  model: 'gpt-6.1-terra',
   input: [{ role: 'user', content: 'Which component uses sine?' }],
-  reasoningEffort: 'medium',
+  reasoningEffort: 'low',
 };
 
 test('ChatGPT sends the reviewed text through plan OAuth and streams with reasoning effort', async t => {
@@ -24,7 +26,7 @@ test('ChatGPT sends the reviewed text through plan OAuth and streams with reason
     const request = JSON.parse(init.body);
     assert.equal(request.store, false);
     assert.equal(request.stream, true);
-    assert.deepEqual(request.reasoning, { effort: 'medium' });
+    assert.deepEqual(request.reasoning, { effort: 'low' });
     assert.deepEqual(request.input, [{ role: 'user', content: 'Which component uses sine?' }]);
     assert.doesNotMatch(JSON.stringify(request), /image|screenshot fixture|prior conversation/i);
     return sse([{ type: 'response.output_text.delta', delta: 'Use sine for the opposite component.' },
@@ -74,4 +76,22 @@ test('a screen turn sends one inline image and requests structured output throug
     ...options, attachment: { jpeg: 'https://example.invalid/private.png', format },
   }, new AbortController().signal), { code: 'invalid_request' });
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('Omni emits the screen answer before the mark and uses low effort for the ordinary turn', async () => {
+  const connection = new ChatGPTConnection(() => {});
+  connection.state = { status: 'connected', sharing: true };
+  const events = [];
+  connection.client = async () => ({ streamResponse(request) {
+    assert.equal(request.reasoningEffort, 'low');
+    assert.match(request.instructions, /## Identity\nYou are Omni/);
+    request.onDelta('{"answer":"Look at the top ');
+    assert.deepEqual(events, []);
+    request.onDelta('arrow.",');
+    assert.deepEqual(events, ['Look at the top arrow.']);
+    return { text: '{"answer":"Look at the top arrow.","mark":null}' };
+  } });
+  await connection.stream({ model: options.model, question: options.input[0], signal: new AbortController().signal,
+    emit: text => events.push(text), screen: { jpeg: '/9j/2Q==', propose: mark => events.push(mark) } });
+  assert.deepEqual(events, ['Look at the top arrow.', null]);
 });

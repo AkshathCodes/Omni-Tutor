@@ -2,14 +2,15 @@
 
 | Command or check | Observed result |
 | --- | --- |
-| `npm test` | 16 tests passed, 0 failed. Includes exact pointing commands, ChatGPT screen-turn routing, JPEG input, structured output, and text-only behavior for ordinary Deep learning. |
-| `tests/electron-notch-privacy.cjs` in Windows Electron | Simulated shortcut edges with a Chromium test microphone and a synthetic ChatGPT connection. Verified the compact listening state, screenshot preview, canceled and approved sends, the pointer overlay at the expected desktop coordinates, local annotation without model calls, and suppression when the target pixels changed. Also verified the slim notch and DPAPI-encrypted history. |
-| `tests/windows-capture.cjs` | Tested the real Win32 capture and accessibility lookup on a synthetic WinForms window. A unique label returned normalized bounds. Duplicate, missing, and wildcard labels produced no match. |
+| `npm test` | 23 tests passed, 0 failed. Includes Local and Frontier routing, screen-question detection, settings migration, early screen-answer streaming, guided lessons, and JPEG input. |
+| `tests/electron-notch-privacy.cjs` in Windows Electron | Simulated shortcut edges with a Chromium test microphone and a synthetic GPT-6.1 Terra connection. Verified the compact listening state, screenshot preview, canceled and approved sends, the corrected mark at the expected desktop coordinates, and suppression when target pixels changed. The stationary cursor skipped repeated position updates. Also verified the slim notch and DPAPI-encrypted history. |
+| `tests/windows-capture.cjs` | Real Win32 capture and accessibility lookup on a synthetic window. A unique label returned normalized bounds. Win32 rejected the covered drawing region and accepted the visible part of the same window. |
+| Windows Terminal capture check | The rebuilt production capture returned a 960 × 1032 image of the approved Terminal window in memory. The earlier capture mode failed on the same window. |
 | `npm run audit:privacy` | Scanned the Git index and reachable history for private runtime filenames and known credential formats. The audit also runs in GitHub Actions. |
 | `npm run build` | Produced the Windows x64 installer and portable ZIP. |
 | Native capture and voice fixtures | Windows captured the exact synthetic study window and rejected a mismatched process. Windows speech and the actual Whisper Tiny CPU runtime recognized a 2.6-second generated sentence. Whisper took 625 ms in this run. A missing runtime fell back to Windows speech. Silence and pre-canceled input bypassed recognition. A local Ollama vision model identified the fixture's lavender and navy panels. No real microphone or private screen material was used. |
 
-An earlier full desktop smoke test stopped before screen capture when Windows did not focus the synthetic study window. Test the physical shortcut and a live microphone on the intended desktop. Live ChatGPT vision still needs a signed-in, eligible account and an approved screenshot. Clean installer operation and multiple physical monitors still need a separate pass.
+An earlier walkthrough used live GPT-6.1 Terra with a synthetic force diagram. The new label alignment was tested with the Windows fixture. The physical shortcut, a live microphone, clean installer operation, and multiple physical monitors still need a separate pass.
 
 ## Repeat checks
 
@@ -23,3 +24,9 @@ New-Item -ItemType Directory -Path $env:OMNI_TEST_OUTPUT
 ```
 
 Start the development app once to resolve the Electron binary if it is absent. The native test uses generated content and an isolated temporary app profile. To check the optional voice installation, set `OMNI_WHISPER_HOME` to `%LOCALAPPDATA%\Omni Tutor\voice` and run `node tests/windows-speech.cjs`.
+
+The native lesson fixture holds the simulated model response open until the first step draws and reaches the speech function. It then releases the next step and checks the temporary canvas. For live practice with a connected ChatGPT account, set `OMNI_STUDY_CASES` to a local JSON manifest of approved PNG crops and `OMNI_STUDY_OUTPUT` to a local output folder. Run Electron with `tests/electron-study-walkthrough.cjs`. Entries contain `id`, `image`, `page`, and `question`. The run records the first-step and total response times. Set `OMNI_STUDY_SPEAK=1` to hear narration.
+
+The native companion fixture verifies that the workspace stays closed at startup, typed and hotkey questions stay in the companion, and Local makes no ChatGPT request. It also checks that a shortcut pressed in the companion reuses the selected study window and that a missing capture leaves the transcript for an explicit text-only send. It intercepts playback and uses synthetic responses for both providers.
+
+The screen-question fixture checks that Frontier receives both a manually staged screenshot and a newly captured window for a typed screen question. Without a capture or selected window, no provider is called.

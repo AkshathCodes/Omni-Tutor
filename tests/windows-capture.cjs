@@ -28,6 +28,7 @@ $form.Location = [Drawing.Point]::new(190, 170)
 $form.Size = [Drawing.Size]::new(620, 410)
 $form.BackColor = [Drawing.Color]::MidnightBlue
 $form.ShowInTaskbar = $false
+$form.TopMost = $true
 $panel = [Windows.Forms.Panel]::new()
 $panel.Dock = [Windows.Forms.DockStyle]::Left
 $panel.Width = 210
@@ -43,7 +44,26 @@ foreach ($x in 280,430) {
   $duplicate.SetBounds($x, 220, 90, 40)
   $form.Controls.Add($duplicate)
 }
-$form.add_Shown({ [IO.File]::WriteAllText($env:OMNI_CAPTURE_READY,$form.Handle.ToInt64().ToString()) })
+$occluder = [Windows.Forms.Form]::new()
+$occluder.Text = 'Fixture controls'
+$occluder.StartPosition = [Windows.Forms.FormStartPosition]::Manual
+$occluder.SetBounds(205, 180, 205, 180)
+$occluder.TopMost = $true
+$occluder.ShowInTaskbar = $false
+$timer = [Windows.Forms.Timer]::new()
+$timer.Interval = 80
+$timer.add_Tick({
+  if ([IO.File]::Exists($env:OMNI_CAPTURE_READY + '.cover')) {
+    $timer.Stop()
+    $occluder.Show()
+    $occluder.Activate()
+    [IO.File]::WriteAllText($env:OMNI_CAPTURE_READY + '.covered', 'ok')
+  }
+})
+$form.add_Shown({
+  [IO.File]::WriteAllText($env:OMNI_CAPTURE_READY,$form.Handle.ToInt64().ToString())
+  $timer.Start()
+})
 [Windows.Forms.Application]::Run($form)
 `;
 
@@ -81,6 +101,21 @@ async function verify() {
       assert.equal(unmatched.labelBounds, null);
     }
     console.log('PASS native accessibility locates one exact label in the captured window and rejects ambiguous or missing labels.');
+    const uncovered = { x: .62, y: .55, width: .26, height: .24 };
+    const covered = { x: .075, y: .18, width: .20, height: .21 };
+    await takeCapture({ kind: 'window', target }, AbortSignal.timeout(11500), { visibleRegion: covered });
+    console.log('PASS Win32 validated the test region before the controls covered it.');
+    await fs.writeFile(ready + '.cover', 'cover');
+    let active = false;
+    for (let attempt = 0; attempt < 60 && !active; attempt++) {
+      active = await fs.stat(ready + '.covered').then(() => true, () => false);
+      if (!active) await wait(75);
+    }
+    assert.equal(active, true);
+    await assert.rejects(takeCapture({ kind: 'window', target }, AbortSignal.timeout(11500),
+      { visibleRegion: covered }), error => /Drawing region is covered/.test(error.cause?.stderr));
+    await takeCapture({ kind: 'window', target }, AbortSignal.timeout(11500), { visibleRegion: uncovered });
+    console.log('PASS Win32 rejected a covered annotation and allowed a visible section of the same window.');
     await assert.rejects(takeCapture({ kind: 'window', target: { ...target, owner: 1 } },
       AbortSignal.timeout(11500)), /could not capture/i);
     if (process.env.OMNI_TEST_VISION === '1') {
@@ -103,7 +138,7 @@ async function verify() {
       child.kill();
       await exited;
     }
-    await fs.unlink(ready).catch(() => {});
+    await Promise.all([ready, ready + '.cover', ready + '.covered'].map(file => fs.unlink(file).catch(() => {})));
     await fs.rmdir(directory);
   }
 }

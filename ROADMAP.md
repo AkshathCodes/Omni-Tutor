@@ -41,8 +41,9 @@
 
 - [x] Validate frame-bound marks and reject uncertain, stale, or out-of-range geometry.
 - [x] Add exact-label Windows accessibility pointing and an animated, click-through blue pointer.
+- [x] Present guided steps during generation and draw either on the current page or on a temporary diagram canvas.
 - [ ] Measure real-model pointing precision on lecture slides, code, and circuit diagrams.
-- [ ] Add calibrated OCR/UI Automation, region capture, a whiteboard, and math rendering.
+- [ ] Add calibrated OCR/UI Automation, region capture, and math rendering.
 
 ## Phase 5 · Course workspaces
 

@@ -1,10 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { isModel, object, lessonPrompt, type Frame, type Message, type Mode } from "./contracts";
+import { isModel, object, lessonPrompt, type Frame, type Message } from "./contracts";
+import { isStudyRequest } from "./study";
 
 const ollama = "http://127.0.0.1:11434";
 type Turn = {
   model: string;
-  mode: Mode;
   messages: Message[];
   image?: string;
   frame?: Frame;
@@ -77,7 +77,7 @@ export async function streamOllama(turn: Turn, request = fetch): Promise<void> {
     throw Error("This Ollama model does not accept screenshots. Use a local vision model or remove the attachment.");
   }
   const messages: { role: string; content: string; images?: string[] }[] = [
-    { role: "system", content: lessonPrompt(turn.mode) },
+    { role: "system", content: lessonPrompt(!!(turn.mark && turn.frame && turn.image)) },
     ...turn.messages.map(message => ({ ...message })),
   ];
   if (turn.image) messages.at(-1)!.images = [turn.image];
@@ -90,7 +90,7 @@ export async function streamOllama(turn: Turn, request = fetch): Promise<void> {
       model: turn.model, messages, stream: true,
       ...(turn.model.toLowerCase().startsWith("qwen3.5:") ? { think: false } : {}),
       ...(turn.image && turn.frame && turn.mark && capabilities.includes("tools") ? { tools: [markTool] } : {}),
-      options: { num_predict: turn.mode === "fast" ? 384 : 1100 },
+      options: { num_predict: isStudyRequest(turn.messages.at(-1)!.content) ? 1000 : 512 },
     }),
   }).catch(error => {
     turn.signal.throwIfAborted();
