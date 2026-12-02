@@ -30,7 +30,7 @@
   opacity: .68;
 }
 .notch-trigger:hover::before, .notch-trigger:focus-visible::before { opacity: 1; }
-.notch-trigger:focus-visible { outline: 0; }
+.notch-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 [data-window="notch"]:not([data-notch="open"]) .app { display: none; }
 [data-window="notch"] .app {
   display: block;
@@ -154,21 +154,38 @@
 .notch-actions small { margin-top: 3px; color: var(--secondary); font-size: 11px; }
 @media (max-width: 420px) { .notch-actions { grid-template-columns: 1fr; } }
 
+[data-window="notch"][data-companion="true"] .app {
+  border-top-color: color-mix(in srgb, var(--accent), var(--line) 58%);
+}
 [data-companion="true"] .notch-bar { display: none; }
 [data-companion="true"] .companion-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--line);
 }
+[data-companion="true"] .companion-bar strong { font-size: 14px; }
+[data-companion="true"] #companion-dashboard { padding: 5px 8px; font-size: 12px; }
 [data-window="notch"][data-companion="true"] .pages { padding: 0; }
 [data-window="notch"][data-companion="true"] .desk { display: block; }
-[data-window="notch"][data-companion="true"] .conversation { min-height: 0; border: 0; border-radius: 0; }
+[data-window="notch"][data-companion="true"] .conversation {
+  min-height: 0;
+  padding: 8px 14px 12px;
+  background: var(--surface);
+  border: 0;
+  border-radius: 0;
+}
 [data-window="notch"][data-companion="true"] .conversation .panel-heading { padding-block: 6px; }
 [data-companion="true"] .conversation .panel-heading > div { display: none; }
 [data-window="notch"][data-companion="true"] .transcript { min-height: 54px; max-height: 142px; }
+[data-companion="true"] .conversation form:focus-within {
+  border-color: var(--accent);
+}
 [data-window="notch"][data-companion="true"] #tutor-page .material { padding: 8px 12px; margin: 0; border: 0; }
-[data-companion="true"] .material .artboard { max-height: 86px; min-height: 0; }
+[data-companion="true"] .material .artboard {
+  width: min(100%, calc(86px * var(--capture-ratio, 1)));
+  margin-inline: auto;
+}
 [data-companion="true"] .material .panel-heading, [data-companion="true"] .material .material-foot { display: none; }
-[data-companion="true"] .material #capture-preview { width: 100%; height: 86px; object-fit: contain; }

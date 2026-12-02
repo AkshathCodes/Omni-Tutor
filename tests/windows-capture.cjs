@@ -12,9 +12,10 @@ Module._load = function (specifier, ...args) {
   return specifier === 'electron' ? { screen: {
     screenToDipRect: (_window, rect) => rect,
     getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 3840, height: 2160 } }],
+    getDisplayMatching: () => ({ bounds: { x: 0, y: 0, width: 3840, height: 2160 } }),
   } } : load.call(this, specifier, ...args);
 };
-const { getTarget, takeCapture } = require('../dist/tutor/windows');
+const { getTarget, resolveWindowAnchor, takeCapture } = require('../dist/tutor/windows');
 Module._load = load;
 
 const fixture = `
@@ -53,8 +54,14 @@ $occluder.ShowInTaskbar = $false
 $timer = [Windows.Forms.Timer]::new()
 $timer.Interval = 80
 $timer.add_Tick({
+  if ([IO.File]::Exists($env:OMNI_CAPTURE_READY + '.move') -and
+      ![IO.File]::Exists($env:OMNI_CAPTURE_READY + '.moved')) {
+    $button.Top += 30
+    [IO.File]::WriteAllText($env:OMNI_CAPTURE_READY + '.moved', 'ok')
+  }
   if ([IO.File]::Exists($env:OMNI_CAPTURE_READY + '.cover')) {
     $timer.Stop()
+    $button.Hide()
     $occluder.Show()
     $occluder.Activate()
     [IO.File]::WriteAllText($env:OMNI_CAPTURE_READY + '.covered', 'ok')
@@ -96,6 +103,19 @@ async function verify() {
     assert.deepEqual(labeled.size, shot.size);
     assert.ok(labeled.labelBounds.x > .3 && labeled.labelBounds.x < .65);
     assert.ok(labeled.labelBounds.y > .2 && labeled.labelBounds.y < .55);
+    assert.ok(labeled.labelId);
+    const resolve = id => resolveWindowAnchor(target, 'run', id, AbortSignal.timeout(5000));
+    const anchor = await resolve(labeled.labelId);
+    assert.deepEqual(anchor.region, labeled.labelBounds);
+    await assert.rejects(resolve('wrong-identity'));
+    await fs.writeFile(ready + '.move', 'move');
+    assert.equal(await fs.readFile(ready + '.moved', 'utf8').catch(async () => {
+      await wait(250);
+      return fs.readFile(ready + '.moved', 'utf8');
+    }), 'ok');
+    const moved = await resolve(labeled.labelId);
+    assert.deepEqual(moved.bounds, anchor.bounds);
+    assert.ok(moved.region.y > anchor.region.y);
     for (const label of ['Duplicate', 'Missing', 'Run*']) {
       const unmatched = await takeCapture({ kind: 'window', target }, AbortSignal.timeout(11500), { label });
       assert.equal(unmatched.labelBounds, null);
@@ -112,6 +132,7 @@ async function verify() {
       if (!active) await wait(75);
     }
     assert.equal(active, true);
+    await assert.rejects(resolve(labeled.labelId));
     await assert.rejects(takeCapture({ kind: 'window', target }, AbortSignal.timeout(11500),
       { visibleRegion: covered }), error => /Drawing region is covered/.test(error.cause?.stderr));
     await takeCapture({ kind: 'window', target }, AbortSignal.timeout(11500), { visibleRegion: uncovered });
@@ -138,7 +159,8 @@ async function verify() {
       child.kill();
       await exited;
     }
-    await Promise.all([ready, ready + '.cover', ready + '.covered'].map(file => fs.unlink(file).catch(() => {})));
+    await Promise.all(['', '.cover', '.covered', '.move', '.moved']
+      .map(suffix => fs.unlink(ready + suffix).catch(() => {})));
     await fs.rmdir(directory);
   }
 }

@@ -1,6 +1,6 @@
 import { BrowserWindow, nativeImage, screen } from "electron";
 import path from "node:path";
-import type { Bounds, Mark } from "./contracts";
+import { sameBounds, type Bounds, type Mark } from "./contracts";
 import type { StudyDiagram } from "./study";
 import type { Capture } from "./windows";
 
@@ -38,6 +38,7 @@ export function sameMarkPixels(before: Capture, after: Capture, bounds: Bounds):
 export class DesktopOverlay {
   private windows = new Map<number, BrowserWindow>();
   private markerTimer?: NodeJS.Timeout;
+  private anchorTracking?: AbortController;
   private cursorTimer?: NodeJS.Timeout;
   private marking = false;
 
@@ -119,20 +120,45 @@ export class DesktopOverlay {
     return { display, window };
   }
 
-  async mark(bounds: Bounds, mark: Mark, reducedMotion: boolean, current: () => boolean, hold = 3200): Promise<void> {
+  async mark(bounds: Bounds, mark: Mark, reducedMotion: boolean, current: () => boolean, hold = 3200,
+    resolveAnchor?: (signal: AbortSignal) => Promise<{ bounds: Bounds; region: Bounds } | null>): Promise<void> {
     const target = await this.drawingWindow(bounds, current);
     if (!target) return;
     const { display, window } = target;
     const cursor = screen.getCursorScreenPoint();
     const origin = !reducedMotion && screen.getDisplayNearestPoint(cursor).id === display.id
       ? { x: cursor.x - display.bounds.x + 17, y: cursor.y - display.bounds.y + 21 } : null;
-    window.webContents.send("tutor:mark", {
-      type: mark.type, label: mark.label, reducedMotion, origin,
-      x: bounds.x - display.bounds.x + bounds.width * mark.x,
-      y: bounds.y - display.bounds.y + bounds.height * mark.y,
-      width: bounds.width * mark.width, height: bounds.height * mark.height,
-    });
+    const render = (surface: Bounds, region: Bounds, animate: boolean) => {
+      window.webContents.send("tutor:mark", {
+        type: mark.type, label: mark.label, reducedMotion: reducedMotion || !animate,
+        origin: animate ? origin : null,
+        x: surface.x - display.bounds.x + surface.width * region.x,
+        y: surface.y - display.bounds.y + surface.height * region.y,
+        width: surface.width * region.width, height: surface.height * region.height,
+      });
+    };
+    render(bounds, mark, true);
     this.markerTimer = setTimeout(() => this.clearMark(), hold);
+    if (resolveAnchor) {
+      const tracking = new AbortController();
+      this.anchorTracking = tracking;
+      let previousBounds = bounds;
+      let previousRegion: Bounds = mark;
+      void (async () => {
+        while (!tracking.signal.aborted && current()) {
+          const target = await resolveAnchor(tracking.signal).catch(() => null);
+          if (tracking.signal.aborted) return;
+          if (!target || !current() || window.isDestroyed() || screen.getDisplayMatching(target.bounds).id !== display.id) break;
+          if (!sameBounds(previousBounds, target.bounds) || !sameBounds(previousRegion, target.region)) {
+            render(target.bounds, target.region, false);
+            previousBounds = target.bounds;
+            previousRegion = target.region;
+          }
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        if (!tracking.signal.aborted) this.clearMark();
+      })().catch(() => { if (!tracking.signal.aborted) this.clearMark(); });
+    }
   }
 
   async illustrate(bounds: Bounds, region: Bounds, diagram: StudyDiagram, reducedMotion: boolean,
@@ -150,6 +176,8 @@ export class DesktopOverlay {
   }
 
   clearMark(): void {
+    this.anchorTracking?.abort();
+    this.anchorTracking = undefined;
     clearTimeout(this.markerTimer);
     this.marking = false;
     for (const window of this.windows.values()) {

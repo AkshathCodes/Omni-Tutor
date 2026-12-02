@@ -260,14 +260,18 @@ function apply(next) {
   $('capture-preview').hidden = !capture;
   $('clear-capture').hidden = !capture;
   $('shared-context').hidden = !capture;
-  text($('shared-name'), capture ? (capture.attached ?
-    (cloud ? 'Frontier · ' : 'Attached · ') : 'Used · ') + capture.name : '');
+  const surfaceKind = capture?.kind === 'display' ? 'Display' : 'Study window';
+  const placement = capture?.hasDesktopBounds ? '' : ' · Preview only';
+  text($('shared-name'), capture?.name ?? '');
+  text($('shared-detail'), capture ? surfaceKind + (capture.attached
+    ? (cloud ? ' · Attached for Frontier' : ' · Attached locally') : ' · Used in last turn') + placement : '');
+  if (capture) $('artboard').style.setProperty('--capture-ratio', String(capture.size.width / capture.size.height));
   text($('material-title'), capture ? 'Screenshot preview' : 'Force components');
-  text($('material-type'), capture ? 'Single frame' : 'Sample lesson');
+  text($('material-type'), capture ? (capture.hasDesktopBounds ? surfaceKind : 'Preview only') : 'Sample lesson');
   text($('material-detail'), capture ? capture.name : 'Mechanics · Vectors');
   const visibleMark = mark && mark.frameId === (captureId || 'demo-vector') ? mark : null;
   $('preview-mark').hidden = !visibleMark;
-  $('desktop-mark').hidden = !capture || !visibleMark;
+  $('desktop-mark').hidden = !capture?.hasDesktopBounds || !visibleMark;
   $('desktop-mark').disabled = busy;
   if (visibleMark) {
     const indicator = $('preview-mark');

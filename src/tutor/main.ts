@@ -9,7 +9,7 @@ import { listModels, sampleFrame, streamDemo, streamOllama } from "./providers";
 import { cleanSettings, loadData, saveData, type Session } from "./store";
 import { notchBounds } from "./notch";
 import { ChatGPTConnection } from "./chatgpt";
-import { findWhisper, getTarget, takeCapture, speak, transcribe, watchHotkey, type Capture, type ScreenTarget, type WindowIdentity } from "./windows";
+import { findWhisper, getTarget, resolveWindowAnchor, takeCapture, speak, transcribe, watchHotkey, type Capture, type ScreenTarget, type WindowIdentity } from "./windows";
 import { isStudyRequest, presentStudy, StudyFeed, type StudyDiagram } from "./study";
 
 const name = "Omni Tutor";
@@ -106,7 +106,10 @@ function start(): void {
     whisperAvailable: !!whisper,
     recent: recent.map(item => ({ id: item.id, created: item.created, title:
       item.messages.find(message => message.role === "user")?.content.slice(0, 90) ?? "Study session" })),
-    capture: capture ? { id: capture.id, name: capture.name, size: capture.size, attached: attachmentAvailable } : null,
+    capture: capture ? {
+      id: capture.id, name: capture.name, size: capture.size, attached: attachmentAvailable,
+      kind: capture.source.kind, hasDesktopBounds: !!capture.bounds,
+    } : null,
     displays: screen.getAllDisplays().map(item => ({ id: item.id, label: item.label || "Display" })),
   });
   const notify = () => broadcast("tutor:state", snapshot());
@@ -287,7 +290,7 @@ function start(): void {
     local = false, diagram?: StudyDiagram): Promise<void> {
     if (!frame.bounds || frame.source.kind !== "window" || (!candidate && !diagram)) return;
     const check = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
-    const label = !local && (candidate?.type === "circle" || candidate?.type === "box" || candidate?.type === "underline")
+    const label = (candidate?.type === "circle" || candidate?.type === "box" || candidate?.type === "underline")
       ? candidate.label : undefined;
     const region = candidate ?? { x: .41, y: .47, width: .55, height: .49 };
     const fresh = await takeCapture(frame.source, check, { visibleRegion: region, label }).catch(() => null);
@@ -301,7 +304,7 @@ function start(): void {
     }
     const verified = validateAnnotation({ ...candidate, frameId: fresh.id }, fresh);
     if (!verified) return;
-    const snapped = label ? alignMarkToLabel(verified, fresh.labelBounds, fresh) : verified;
+    const snapped = label && !local ? alignMarkToLabel(verified, fresh.labelBounds, fresh) : verified;
     const aligned = snapped.x >= region.x && snapped.y >= region.y &&
       snapped.x + snapped.width <= region.x + region.width && snapped.y + snapped.height <= region.y + region.height
       ? snapped : verified;
@@ -309,7 +312,13 @@ function start(): void {
       mark = { ...aligned, frameId: frame.id };
       notify();
     }
-    await overlay.mark(fresh.bounds, aligned, settings.reducedMotion, current, studyProgress ? 12_000 : undefined).catch(() => {});
+    const targetWindow = frame.source.target;
+    const labelId = fresh.labelId;
+    const resolve = local && label && labelId && fresh.labelBounds && sameBounds(aligned, fresh.labelBounds)
+      ? (tracking: AbortSignal) => resolveWindowAnchor(targetWindow, label, labelId, AbortSignal.any([check, tracking]))
+      : undefined;
+    await overlay.mark(fresh.bounds, aligned, settings.reducedMotion, current,
+      studyProgress ? 12_000 : resolve ? 5_000 : undefined, resolve).catch(() => {});
   }
 
   async function startHotkey(foreground: WindowIdentity): Promise<void> {
@@ -818,12 +827,14 @@ function start(): void {
     up: releaseHotkey,
   });
   const rebuildOverlay = () => {
+    capturing?.abort();
     clear();
     overlay.reset();
     positionNotch();
     if (notchOpen) overlay.startCursor(() => notchOpen, () => status, () => settings.reducedMotion);
     notify();
   };
+  screen.on("display-added", rebuildOverlay);
   screen.on("display-removed", rebuildOverlay);
   screen.on("display-metrics-changed", rebuildOverlay);
   app.on("second-instance", openWorkspace);

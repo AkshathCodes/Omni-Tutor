@@ -83,7 +83,10 @@
               <div class="welcome"><img src="badge.png" alt=""><div><strong>What are you working on?</strong><p>Start with the part that feels unclear.</p></div></div>
             </div>
             <p id="error" class="notice" role="alert" hidden></p>
-            <div id="shared-context" class="shared-context" hidden><span id="shared-name"></span><button type="button" class="quiet" id="float-clear">Remove</button></div>
+            <div id="shared-context" class="shared-context" hidden>
+              <div class="shared-surface"><strong id="shared-name"></strong><span id="shared-detail"></span></div>
+              <button type="button" class="quiet" id="float-clear">Remove</button>
+            </div>
             <form id="compose">
               <label class="sr-only" for="question">Your question</label>
               <textarea id="question" placeholder="Ask a question…" rows="2" maxlength="4000" required></textarea>

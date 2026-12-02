@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { screen } from "electron";
+import { desktopCapturer, screen } from "electron";
 import { sameBounds, type Bounds, type Frame } from "./contracts";
 import { pcmToWav } from "../services/transcription/wav";
 
@@ -143,6 +143,7 @@ $request = [Console]::ReadLine() | ConvertFrom-Json
 $rect = $request.bounds
 $name = 'Display'
 $labelBounds = $null
+$labelId = $null
 function Test-SameTarget($before, $after) {
   return $after -and $after.owner -eq $before.owner -and
     $after.physical.x -eq $before.physical.x -and $after.physical.y -eq $before.physical.y -and
@@ -173,6 +174,45 @@ if ($request.kind -eq 'window') {
   $title = [Text.StringBuilder]::new(512)
   [void][TutorWindow]::GetWindowText($hwnd, $title, $title.Capacity)
   $name = $title.ToString()
+  if ($request.label) {
+    try {
+      Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+      $root = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
+      $condition = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::NameProperty, $request.label,
+        [Windows.Automation.PropertyConditionFlags]::IgnoreCase)
+      $elements = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
+      if ($root.Current.ProcessId -eq $target.owner -and $elements.Count -eq 1 -and !$elements[0].Current.IsOffscreen) {
+        $bounds = $elements[0].Current.BoundingRectangle
+        if ($bounds.Width -gt 0 -and $bounds.Height -gt 0 -and
+            $bounds.Left -ge $target.physical.x -and $bounds.Top -ge $target.physical.y -and
+            $bounds.Right -le ($target.physical.x + $target.physical.width) -and
+            $bounds.Bottom -le ($target.physical.y + $target.physical.height)) {
+          $labelId = $elements[0].GetRuntimeId() -join ":"
+          $labelBounds = @{
+            x = ($bounds.Left - $target.physical.x) / $target.physical.width
+            y = ($bounds.Top - $target.physical.y) / $target.physical.height
+            width = $bounds.Width / $target.physical.width
+            height = $bounds.Height / $target.physical.height
+          }
+        }
+      }
+    } catch {
+      # Some apps do not expose a readable accessibility tree.
+    }
+  }
+  if ($request.anchorOnly) {
+    if (!$labelId -or $labelId -ne $request.labelId -or
+        !(Test-SameTarget $target (Get-Target $hwnd)) -or
+        !(Test-VisibleRegion $hwnd $target.physical $labelBounds)) { throw 'Anchor is unavailable' }
+    $target | Add-Member -NotePropertyName labelBounds -NotePropertyValue $labelBounds
+    $target | ConvertTo-Json -Compress
+    return
+  }
+  if ($request.verifyOnly) {
+    $target | ConvertTo-Json -Compress
+    return
+  }
 }
 if ($rect.width -lt 1 -or $rect.height -lt 1 -or $rect.width * $rect.height -gt 50000000) { throw 'Unsupported capture size' }
 $bitmap = [Drawing.Bitmap]::new($rect.width, $rect.height, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
@@ -184,39 +224,12 @@ try {
     $dc = $graphics.GetHdc()
     try {
       # PW_RENDERFULLCONTENT includes the composited content of apps such as Windows Terminal.
-      if (![TutorWindow]::PrintWindow($hwnd, $dc, 2) -and ![TutorWindow]::PrintWindow($hwnd, $dc, 0)) {
-        throw 'Capture unavailable'
-      }
+      $rendered = [TutorWindow]::PrintWindow($hwnd, $dc, 2) -or [TutorWindow]::PrintWindow($hwnd, $dc, 0)
     }
     finally { $graphics.ReleaseHdc($dc) }
     if (!(Test-SameTarget $target (Get-Target $hwnd))) { throw 'Window changed' }
     $physical = $target.physical
-    if ($request.label) {
-      try {
-        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-        $root = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
-        $condition = [Windows.Automation.PropertyCondition]::new(
-          [Windows.Automation.AutomationElement]::NameProperty, $request.label,
-          [Windows.Automation.PropertyConditionFlags]::IgnoreCase)
-        $elements = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
-        if ($root.Current.ProcessId -eq $target.owner -and $elements.Count -eq 1 -and !$elements[0].Current.IsOffscreen) {
-          $bounds = $elements[0].Current.BoundingRectangle
-          if ($bounds.Width -gt 0 -and $bounds.Height -gt 0 -and
-              $bounds.Left -ge $physical.x -and $bounds.Top -ge $physical.y -and
-              $bounds.Right -le ($physical.x + $physical.width) -and
-              $bounds.Bottom -le ($physical.y + $physical.height)) {
-            $labelBounds = @{
-              x = ($bounds.Left - $physical.x) / $physical.width
-              y = ($bounds.Top - $physical.y) / $physical.height
-              width = $bounds.Width / $physical.width
-              height = $bounds.Height / $physical.height
-            }
-          }
-        }
-      } catch {
-        # Some apps do not expose a readable accessibility tree.
-      }
-    }
+
   } else {
     $graphics.CopyFromScreen($rect.x, $rect.y, 0, 0, $bitmap.Size, [Drawing.CopyPixelOperation]::SourceCopy)
   }
@@ -237,14 +250,15 @@ try {
         $colors[$color.ToArgb()] = $true
       }
     }
-    if ($colors.Count -lt 2) { throw 'Capture returned a blank image' }
-    $result.Save($memory, [Drawing.Imaging.ImageFormat]::Jpeg)
+    if ($colors.Count -ge 2 -and ($request.kind -ne 'window' -or $rendered)) {
+      $result.Save($memory, [Drawing.Imaging.ImageFormat]::Jpeg)
+    }
     if ($request.foreground -and [TutorWindow]::GetForegroundWindow() -ne $hwnd) { throw 'Window lost foreground' }
     if (($request.foreground -or $request.label -or $request.visibleRegion) -and !(Test-SameTarget $target (Get-Target $hwnd))) { throw 'Window changed' }
     if ($request.visibleRegion -and !(Test-VisibleRegion $hwnd $target.physical $request.visibleRegion)) { throw 'Drawing region became covered' }
     [pscustomobject]@{
       name = $name; physical = $physical; width = $result.Width; height = $result.Height
-      jpeg = [Convert]::ToBase64String($memory.ToArray()); labelBounds = $labelBounds
+      jpeg = [Convert]::ToBase64String($memory.ToArray()); labelBounds = $labelBounds; labelId = $labelId
     } | ConvertTo-Json -Compress
   } finally { $result.Dispose() }
 } finally { $graphics.Dispose(); $bitmap.Dispose(); $memory.Dispose() }
@@ -315,6 +329,7 @@ export type Capture = Frame & {
   fingerprint: string;
   bounds: Bounds | null;
   labelBounds: Bounds | null;
+  labelId?: string | null;
 };
 
 export async function getTarget(
@@ -331,17 +346,47 @@ export async function takeCapture(source: ScreenTarget, signal: AbortSignal,
   const display = source.kind === "display" ? screen.getAllDisplays().find(item => item.id === source.target) : null;
   if (source.kind === "display" && !display) throw Error("That display is no longer available.");
   const selected = source.kind === "window"
-    ? { kind: "window", handle: source.target.handle, owner: source.target.owner, ...options }
-    : { kind: "display", bounds: screen.dipToScreenRect(null, display!.bounds) };
+    ? { kind: "window" as const, handle: source.target.handle, owner: source.target.owner, ...options }
+    : { kind: "display" as const, bounds: screen.dipToScreenRect(null, display!.bounds) };
 
   const reply = await runScript(screenshot, JSON.stringify(selected), signal, 10000).catch(error => {
     signal.throwIfAborted();
     throw Error("Windows could not capture that surface. Check that it is visible and unchanged.", { cause: error });
   });
   const shot = JSON.parse(reply) as {
-    name: string; width: number; height: number; physical: Bounds; jpeg: string; labelBounds: Bounds | null;
+    name: string; width: number; height: number; physical: Bounds; jpeg: string; labelBounds: Bounds | null; labelId?: string | null;
   };
   signal.throwIfAborted();
+
+  if (!shot.jpeg) {
+    if (selected.kind !== "window" || options?.label || options?.visibleRegion) {
+      throw Error("Windows returned a blank capture.");
+    }
+    const sources = await desktopCapturer.getSources({
+      types: ["window"], thumbnailSize: { width: 1568, height: 1568 },
+    });
+    signal.throwIfAborted();
+    const thumbnail = sources.find(item => item.id.split(":").slice(0, 2).join(":") ===
+      `window:${selected.handle}`)?.thumbnail;
+    if (!thumbnail || thumbnail.isEmpty()) throw Error("Windows returned a blank capture.");
+    const { width, height } = thumbnail.getSize();
+    const pixels = thumbnail.toBitmap();
+    const first = pixels.readUInt32LE(0) & 0xffffff;
+    const hasContent = pixels.some((_byte, index) =>
+      index % 4 === 0 && (pixels.readUInt32LE(index) & 0xffffff) !== first);
+    if (!hasContent) throw Error("Windows returned a blank capture.");
+    const verified = JSON.parse(await runScript(screenshot,
+      JSON.stringify({ ...selected, verifyOnly: true }), signal, 4500)) as WindowTarget;
+    signal.throwIfAborted();
+    if (!sameBounds(verified.physical, shot.physical)) throw Error("The window changed during capture.");
+    const jpeg = thumbnail.toJPEG(85).toString("base64");
+    // Alternate capture providers may include different window borders.
+    return {
+      id: randomUUID(), capturedAt: Date.now(), name: shot.name || "Study window", source,
+      size: { width, height }, bounds: null, labelBounds: null, jpeg,
+      fingerprint: createHash("sha256").update(jpeg).digest("hex"),
+    };
+  }
 
   let bounds = display?.bounds ?? null;
   if (display) {
@@ -357,9 +402,26 @@ export async function takeCapture(source: ScreenTarget, signal: AbortSignal,
   }
   return {
     id: randomUUID(), capturedAt: Date.now(), name: display?.label || shot.name || "Study window", source,
-    size: { width: shot.width, height: shot.height }, bounds, labelBounds: shot.labelBounds,
+    size: { width: shot.width, height: shot.height }, bounds, labelBounds: shot.labelBounds, labelId: shot.labelId,
     jpeg: shot.jpeg, fingerprint: createHash("sha256").update(shot.jpeg).digest("hex"),
   };
+}
+
+export async function resolveWindowAnchor(target: WindowIdentity, label: string, labelId: string,
+  signal: AbortSignal): Promise<{ bounds: Bounds; region: Bounds } | null> {
+  const request = { kind: "window", ...target, label, labelId, anchorOnly: true };
+  const reply = await runScript(screenshot, JSON.stringify(request), signal, 4500).catch(error => {
+    signal.throwIfAborted();
+    throw Error("Windows could not verify the annotation anchor.", { cause: error });
+  });
+  const result = JSON.parse(reply) as WindowTarget & { labelBounds: Bounds };
+  signal.throwIfAborted();
+  const bounds = screen.screenToDipRect(null, result.physical);
+  const area = screen.getDisplayMatching(bounds).bounds;
+  if (bounds.x < area.x || bounds.y < area.y ||
+      bounds.x + bounds.width > area.x + area.width ||
+      bounds.y + bounds.height > area.y + area.height) return null;
+  return { bounds, region: result.labelBounds };
 }
 
 export async function speak(text: string, signal: AbortSignal, slow = false): Promise<void> {
