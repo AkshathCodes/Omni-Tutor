@@ -7,6 +7,35 @@ type SketchItem = { shape: typeof sketchShapes[number]; color: typeof sketchColo
 export type StudyDiagram = { kind: "flow" | "pressure-depth"; title: string; labels: string[] } |
   { kind: "sketch"; title: string; items: SketchItem[] };
 export type StudyStep = { title: string; explanation: string; narration: string; mark: unknown; diagram?: StudyDiagram };
+export type FlowDiagram = Extract<StudyDiagram, { labels: string[] }> & { kind: "flow" };
+
+export function isFlowRequest(text: string): boolean {
+  return /\bflow[ -]?chart\b/i.test(text) &&
+    /\b(?:draw|make|create|show|build|visualize|sketch|generate)\b/i.test(text) &&
+    !/\b(?:mermaid|ascii|plantuml|graphviz)\b/i.test(text);
+}
+
+export const flowSchema = {
+  type: "object", additionalProperties: false, required: ["diagram", "answer"],
+  properties: { diagram: {
+    type: "object", additionalProperties: false, required: ["kind", "title", "labels"],
+    properties: { kind: { type: "string", enum: ["flow"] }, title: { type: "string" },
+      labels: { type: "array", items: { type: "string" } } },
+  }, answer: { type: "string" } },
+} as const;
+
+export const flowInstructions = "Create one on-screen flowchart of the actual requested process. Provide a short title " +
+  "and two to four ordered node labels, at most 36 characters each. Give a concise, spoken-friendly explanation " +
+  "in the answer field. Leave the chart itself out of the answer. Do not use Markdown, ASCII art, or Mermaid.";
+
+export function readFlowAnswer(value: unknown): { diagram: FlowDiagram; answer: string } {
+  const { diagram, answer } = object(value);
+  const visual = readDiagram(diagram);
+  if (visual?.kind !== "flow" || typeof answer !== "string" || !answer.trim() || answer.length > 1400) {
+    throw Error("The model did not return a usable desktop flowchart.");
+  }
+  return { diagram: { ...visual, kind: "flow" }, answer: answer.trim() };
+}
 
 export function isStudyRequest(text: string): boolean {
   return /\b(?:walk me through|teach me|step[- ]by[- ]step|one step at a time|dissect|(?:detailed|visual) model|(?:draw|show me) (?:an? |the )?(?:diagram|sketch|illustration))\b/i.test(text);

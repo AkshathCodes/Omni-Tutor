@@ -16,6 +16,7 @@ export async function streamResponse(
   }
 
   const attachment = options.attachment;
+  const format = attachment?.format ?? options.format;
   const question = input[0];
   if (attachment && (input.length !== 1 || question?.role !== "user" || attachment.jpeg.length > 4_000_000 ||
       !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(attachment.jpeg))) {
@@ -59,7 +60,7 @@ export async function streamResponse(
         { type: "input_text", text: question.content },
         { type: "input_image", image_url: attachment.jpeg, detail: "high" },
       ] }] : input.map((message) => ({ role: message.role, content: message.content })),
-      ...(attachment ? { text: { format: attachment.format } } : {}),
+      ...(format ? { text: { format } } : {}),
       ...(options.reasoningEffort ? { reasoning: { effort: options.reasoningEffort } } : {}),
       ...(options.instructions !== undefined ? { instructions: options.instructions } : {}),
       store: false,

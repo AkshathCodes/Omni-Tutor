@@ -34,11 +34,18 @@ $panel = [Windows.Forms.Panel]::new()
 $panel.Dock = [Windows.Forms.DockStyle]::Left
 $panel.Width = 210
 $panel.BackColor = [Drawing.Color]::Thistle
+$panel.AutoScroll = $true
+$panel.AutoScrollMinSize = [Drawing.Size]::new(0, 800)
 $form.Controls.Add($panel)
+$studyPane = [Windows.Forms.Panel]::new()
+$studyPane.SetBounds(220, 60, 340, 145)
+$studyPane.AutoScroll = $true
+$studyPane.AutoScrollMinSize = [Drawing.Size]::new(0, 400)
+$form.Controls.Add($studyPane)
 $button = [Windows.Forms.Button]::new()
 $button.Text = 'Run'
-$button.SetBounds(280, 120, 90, 40)
-$form.Controls.Add($button)
+$button.SetBounds(60, 60, 90, 40)
+$studyPane.Controls.Add($button)
 foreach ($x in 280,430) {
   $duplicate = [Windows.Forms.Button]::new()
   $duplicate.Text = 'Duplicate'
@@ -54,9 +61,14 @@ $occluder.ShowInTaskbar = $false
 $timer = [Windows.Forms.Timer]::new()
 $timer.Interval = 80
 $timer.add_Tick({
+  if ([IO.File]::Exists($env:OMNI_CAPTURE_READY + '.sidebar') -and
+      ![IO.File]::Exists($env:OMNI_CAPTURE_READY + '.sidebar-done')) {
+    $panel.AutoScrollPosition = [Drawing.Point]::new(0, 30)
+    [IO.File]::WriteAllText($env:OMNI_CAPTURE_READY + '.sidebar-done', 'ok')
+  }
   if ([IO.File]::Exists($env:OMNI_CAPTURE_READY + '.move') -and
       ![IO.File]::Exists($env:OMNI_CAPTURE_READY + '.moved')) {
-    $button.Top += 30
+    $studyPane.AutoScrollPosition = [Drawing.Point]::new(0, 30)
     [IO.File]::WriteAllText($env:OMNI_CAPTURE_READY + '.moved', 'ok')
   }
   if ([IO.File]::Exists($env:OMNI_CAPTURE_READY + '.cover')) {
@@ -108,6 +120,10 @@ async function verify() {
     const anchor = await resolve(labeled.labelId);
     assert.deepEqual(anchor.region, labeled.labelBounds);
     await assert.rejects(resolve('wrong-identity'));
+    await fs.writeFile(ready + '.sidebar', 'scroll');
+    await wait(250);
+    assert.equal(await fs.readFile(ready + '.sidebar-done', 'utf8'), 'ok');
+    assert.deepEqual(await resolve(labeled.labelId), anchor);
     await fs.writeFile(ready + '.move', 'move');
     assert.equal(await fs.readFile(ready + '.moved', 'utf8').catch(async () => {
       await wait(250);
@@ -115,7 +131,8 @@ async function verify() {
     }), 'ok');
     const moved = await resolve(labeled.labelId);
     assert.deepEqual(moved.bounds, anchor.bounds);
-    assert.ok(moved.region.y > anchor.region.y);
+    assert.ok(moved.region.y < anchor.region.y);
+    console.log('PASS the anchor followed its scrolling pane and ignored sidebar scrolling.');
     for (const label of ['Duplicate', 'Missing', 'Run*']) {
       const unmatched = await takeCapture({ kind: 'window', target }, AbortSignal.timeout(11500), { label });
       assert.equal(unmatched.labelBounds, null);
@@ -159,7 +176,7 @@ async function verify() {
       child.kill();
       await exited;
     }
-    await Promise.all(['', '.cover', '.covered', '.move', '.moved']
+    await Promise.all(['', '.cover', '.covered', '.move', '.moved', '.sidebar', '.sidebar-done']
       .map(suffix => fs.unlink(ready + suffix).catch(() => {})));
     await fs.rmdir(directory);
   }

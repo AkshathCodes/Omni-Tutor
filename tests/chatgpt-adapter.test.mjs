@@ -86,12 +86,28 @@ test('Omni emits the screen answer before the mark and uses low effort for the o
     assert.equal(request.reasoningEffort, 'low');
     assert.match(request.instructions, /## Identity\nYou are Omni/);
     request.onDelta('{"answer":"Look at the top ');
-    assert.deepEqual(events, []);
+    assert.deepEqual(events, ['Look at the top ']);
     request.onDelta('arrow.",');
-    assert.deepEqual(events, ['Look at the top arrow.']);
+    assert.deepEqual(events, ['Look at the top ', 'arrow.']);
     return { text: '{"answer":"Look at the top arrow.","mark":null}' };
   } });
   await connection.stream({ model: options.model, question: options.input[0], signal: new AbortController().signal,
     emit: text => events.push(text), screen: { jpeg: '/9j/2Q==', propose: mark => events.push(mark) } });
-  assert.deepEqual(events, ['Look at the top arrow.', null]);
+  assert.deepEqual(events, ['Look at the top ', 'arrow.', null]);
+});
+
+test('a standalone flowchart uses one low-effort structured ChatGPT request without a screenshot', async () => {
+  const connection = new ChatGPTConnection(() => {});
+  connection.state = { status: 'connected', sharing: true };
+  const events = [];
+  const diagram = { kind: 'flow', title: 'Loop', labels: ['Read', 'Check'] };
+  connection.client = async () => ({ streamResponse(request) {
+    assert.equal(request.reasoningEffort, 'low');
+    assert.equal(request.attachment, undefined);
+    assert.equal(request.format.name, 'desktop_flowchart');
+    return { text: JSON.stringify({ answer: 'Start by reading a value.', diagram }) };
+  } });
+  await connection.stream({ model: options.model, question: { role: 'user', content: 'Draw a flowchart of a loop' },
+    signal: new AbortController().signal, emit: text => events.push(text), flow: value => events.push(value) });
+  assert.deepEqual(events, [diagram, 'Start by reading a value.']);
 });

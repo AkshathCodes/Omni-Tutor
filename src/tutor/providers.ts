@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { isModel, object, lessonPrompt, type Frame, type Message } from "./contracts";
-import { isStudyRequest } from "./study";
+import { flowInstructions, flowSchema, isStudyRequest, readFlowAnswer, type FlowDiagram } from "./study";
 
 const ollama = "http://127.0.0.1:11434";
 type Turn = {
@@ -11,6 +11,7 @@ type Turn = {
   signal: AbortSignal;
   emit: (text: string) => void;
   mark?: (input: unknown) => void;
+  flow?: (diagram: FlowDiagram) => void;
 };
 
 const markTool = {
@@ -77,7 +78,8 @@ export async function streamOllama(turn: Turn, request = fetch): Promise<void> {
     throw Error("This Ollama model does not accept screenshots. Use a local vision model or remove the attachment.");
   }
   const messages: { role: string; content: string; images?: string[] }[] = [
-    { role: "system", content: lessonPrompt(!!(turn.mark && turn.frame && turn.image)) },
+    { role: "system", content: lessonPrompt(!!(!turn.flow && turn.mark && turn.frame && turn.image)) +
+      (turn.flow ? " " + flowInstructions : "") },
     ...turn.messages.map(message => ({ ...message })),
   ];
   if (turn.image) messages.at(-1)!.images = [turn.image];
@@ -89,8 +91,9 @@ export async function streamOllama(turn: Turn, request = fetch): Promise<void> {
     body: JSON.stringify({
       model: turn.model, messages, stream: true,
       ...(turn.model.toLowerCase().startsWith("qwen3.5:") ? { think: false } : {}),
-      ...(turn.image && turn.frame && turn.mark && capabilities.includes("tools") ? { tools: [markTool] } : {}),
-      options: { num_predict: isStudyRequest(turn.messages.at(-1)!.content) ? 1000 : 512 },
+      ...(turn.flow ? { format: flowSchema } :
+        turn.image && turn.frame && turn.mark && capabilities.includes("tools") ? { tools: [markTool] } : {}),
+      options: { num_predict: turn.flow ? 320 : isStudyRequest(turn.messages.at(-1)!.content) ? 1000 : 512 },
     }),
   }).catch(error => {
     turn.signal.throwIfAborted();
@@ -103,6 +106,7 @@ export async function streamOllama(turn: Turn, request = fetch): Promise<void> {
   const decoder = new TextDecoder();
   const reader = response.body.getReader();
   let pending = "";
+  let visual = "";
   let done = false;
   function readLine(line: string): void {
     if (!line.trim()) return;
@@ -113,7 +117,12 @@ export async function streamOllama(turn: Turn, request = fetch): Promise<void> {
       };
     };
     if (event.error) throw Error("Ollama returned a generation error.");
-    if (typeof event.message?.content === "string") turn.emit(event.message.content);
+    if (typeof event.message?.content === "string") {
+      if (turn.flow) {
+        visual += event.message.content;
+        if (visual.length > 8000) throw Error("The flowchart response exceeded its size limit.");
+      } else turn.emit(event.message.content);
+    }
     for (const call of event.message?.tool_calls ?? []) {
       if (call.function?.name === "mark_region" && turn.frame && call.function.arguments) {
         turn.mark?.({ ...call.function.arguments, frameId: turn.frame.id });
@@ -139,6 +148,14 @@ export async function streamOllama(turn: Turn, request = fetch): Promise<void> {
     await reader.cancel().catch(() => {});
   }
   if (!done) throw Error("Ollama's response ended before completion. Try again.");
+  if (turn.flow) {
+    let output: unknown;
+    try { output = JSON.parse(visual); }
+    catch { throw Error("Ollama did not return a readable desktop flowchart."); }
+    const { diagram, answer } = readFlowAnswer(output);
+    turn.flow(diagram);
+    turn.emit(answer);
+  }
 }
 
 const demoLessons = {

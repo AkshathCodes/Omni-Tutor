@@ -424,35 +424,80 @@ export async function resolveWindowAnchor(target: WindowIdentity, label: string,
   return { bounds, region: result.labelBounds };
 }
 
+const kokoroWorker = String.raw`import io, json, sys, winsound, soundfile
+from kokoro_onnx import Kokoro
+voice = Kokoro(sys.argv[1], sys.argv[2])
+for line in sys.stdin.buffer:
+    request = json.loads(line)
+    samples, rate = voice.create(request["text"], voice="af_heart", speed=request["speed"], lang="en-us")
+    with io.BytesIO() as buffer:
+        soundfile.write(buffer, samples, rate, format="WAV", subtype="PCM_16")
+        winsound.PlaySound(buffer.getvalue(), winsound.SND_MEMORY)
+    print("played", flush=True)`;
+
+type VoiceWorker = { play: (text: string, slow: boolean) => Promise<void>; close: () => void };
+const voiceWorkers = new WeakMap<AbortSignal, VoiceWorker>();
+
+export function warmSpeech(signal: AbortSignal): void {
+  if (signal.aborted || voiceWorkers.has(signal) || !process.env.LOCALAPPDATA) return;
+  const directory = path.join(process.env.LOCALAPPDATA, "Omni Tutor", "voice", "kokoro");
+  const python = path.join(directory, "env", "Scripts", "python.exe");
+  const model = path.join(directory, "kokoro-v1.0.onnx");
+  const voices = path.join(directory, "voices-v1.0.bin");
+  if (![python, model, voices].every(file => existsSync(file))) return;
+
+  const child = spawn(python, ["-I", "-u", "-c", kokoroWorker, model, voices],
+    { windowsHide: true, signal, stdio: ["pipe", "pipe", "ignore"] });
+  const replies = createInterface({ input: child.stdout });
+  let closed = false;
+  let pending: ((error?: Error) => void) | undefined;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    pending?.(Error("Kokoro playback failed."));
+    replies.close();
+    child.kill();
+  };
+  child.once("error", close);
+  child.once("exit", close);
+  child.stdin.on("error", close);
+  replies.on("line", line => { if (line === "played") pending?.(); });
+  voiceWorkers.set(signal, { close, play: (text, slow) => new Promise<void>((resolve, reject) => {
+    if (closed || pending) { reject(Error("Kokoro playback is unavailable.")); return; }
+    const timeout = setTimeout(close, 45_000);
+    pending = error => {
+      clearTimeout(timeout);
+      pending = undefined;
+      if (error) reject(error);
+      else resolve();
+    };
+    child.stdin.write(JSON.stringify({ text, speed: slow ? 0.95 : 1.05 }) + "\n", "utf8");
+  }) });
+}
+
+export function closeSpeech(signal: AbortSignal): void {
+  voiceWorkers.get(signal)?.close();
+  voiceWorkers.delete(signal);
+}
+
 export async function speak(text: string, signal: AbortSignal, slow = false): Promise<void> {
   signal.throwIfAborted();
-  const directory = process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Omni Tutor", "voice", "kokoro");
-  if (directory) {
-    const python = path.join(directory, "env", "Scripts", "python.exe");
-    const model = path.join(directory, "kokoro-v1.0.onnx");
-    const voices = path.join(directory, "voices-v1.0.bin");
-    if ([python, model, voices].every(file => existsSync(file))) {
-      const script = `import io, sys, winsound, soundfile
-from kokoro_onnx import Kokoro
-text = sys.stdin.buffer.read().decode('utf-8')
-voice = Kokoro(sys.argv[1], sys.argv[2])
-samples, rate = voice.create(text, voice='af_heart', speed=float(sys.argv[3]), lang='en-us')
-with io.BytesIO() as buffer:
-    soundfile.write(buffer, samples, rate, format='WAV', subtype='PCM_16')
-    winsound.PlaySound(buffer.getvalue(), winsound.SND_MEMORY)`;
-      await new Promise<void>((resolve, reject) => {
-        const child = execFile(python, ["-I", "-c", script, model, voices, slow ? "0.95" : "1.05"],
-          { signal, timeout: 45_000, windowsHide: true }, error => {
-            if (error) reject(Error("Kokoro playback failed."));
-            else resolve();
-          });
-        child.stdin?.on("error", () => {});
-        child.stdin?.end(text.trim(), "utf8");
-      });
-      return;
+  const temporary = !voiceWorkers.has(signal);
+  if (temporary) warmSpeech(signal);
+  try {
+    const worker = voiceWorkers.get(signal);
+    if (worker) {
+      try {
+        await worker.play(text.trim(), slow);
+        return;
+      } catch {
+        signal.throwIfAborted();
+      }
     }
+    await runScript(speakScript, (slow ? "guided" : "plain") + "\n" + text, signal, 45_000);
+  } finally {
+    if (temporary) closeSpeech(signal);
   }
-  await runScript(speakScript, (slow ? "guided" : "plain") + "\n" + text, signal, 45_000);
 }
 
 type WhisperFiles = { executable: string; model: string };

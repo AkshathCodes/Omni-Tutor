@@ -4,6 +4,29 @@ const { validateAnnotation, sameBounds, lessonPrompt, screenCommand, wantsCurren
 const { streamOllama, localModelCapabilities } = require('../dist/tutor/providers');
 const { isStudyRequest, readStudySteps, StudyFeed, StudyStream, presentStudy } = require('../dist/tutor/study');
 
+test('voice skips Markdown and fenced diagrams while retaining spoken math', () => {
+  const { NarrationBuffer } = require('../dist/tutor/narration');
+  const voice = new NarrationBuffer();
+  const chunks = [
+    ...voice.push('**Here is the idea.**\n\n'),
+    ...voice.push('```mer'),
+    ...voice.push('maid\ngraph TD\nA --> B\n``'),
+    ...voice.push('`\n- Use [this formula](https://example.test): **x² = 4**, or 2 * 2.'),
+    ...voice.finish(),
+  ];
+  assert.equal(chunks.join(' '), 'Here is the idea. Use this formula: x squared equals 4, or 2 times 2.');
+});
+
+test('a request to draw a flowchart selects a bounded desktop visual', () => {
+  const { isFlowRequest, readFlowAnswer } = require('../dist/tutor/study');
+  assert.equal(isFlowRequest('Could you visually draw out a flow chart for this?'), true);
+  assert.equal(isFlowRequest('What is a flowchart?'), false);
+  assert.equal(isFlowRequest('Give me a flowchart in Mermaid'), false);
+  const diagram = { kind: 'flow', title: 'Loop', labels: ['Read', 'Check', 'Repeat'] };
+  assert.deepEqual(readFlowAnswer({ answer: 'Start by reading a value.', diagram }).diagram, diagram);
+  assert.throws(() => readFlowAnswer({ answer: 'Start here.', diagram: { ...diagram, labels: ['One'] } }), /flowchart/i);
+});
+
 const frame = { id: 'lesson-1', capturedAt: 1000, size: { width: 800, height: 600 } };
 
 test('guided streaming presents a validated step before the rest of the response', async () => {
@@ -149,6 +172,25 @@ function ndjson(chunks, response = {}) {
     },
   }), response);
 }
+
+test('Ollama delivers a flowchart as validated data and leaves JSON out of the answer', async () => {
+  const diagram = { kind: 'flow', title: 'Loop', labels: ['Read', 'Check'] };
+  const events = [];
+  let generations = 0;
+  await streamOllama({
+    model: 'qwen3.5:4b', messages: [{ role: 'user', content: 'Draw a flowchart of a loop' }],
+    signal: new AbortController().signal, emit: text => events.push(text), flow: visual => events.push(visual),
+  }, withLocal(async (_url, options) => {
+    generations++;
+    const request = JSON.parse(options.body);
+    assert.equal(request.format.properties.diagram.type, 'object');
+    assert.equal(request.tools, undefined);
+    return ndjson([JSON.stringify({ message: { content: JSON.stringify({ diagram, answer: 'Check the input.' }) },
+      done: true })]);
+  }));
+  assert.equal(generations, 1);
+  assert.deepEqual(events, [diagram, 'Check the input.']);
+});
 
 test('Ollama streams split UTF-8 lines and attaches only the selected image', async () => {
   const signal = new AbortController().signal;

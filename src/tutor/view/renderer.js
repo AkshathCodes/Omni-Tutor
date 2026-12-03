@@ -317,11 +317,10 @@ function ask(question) {
   void submitQuestion(question);
 }
 function maybeSubmitSpokenQuestion() {
-  if (!spokenPending || audio || state?.status !== 'ready' ||
-      (state.capture?.attached && loadedImage !== state.capture.id)) return;
+  if (!spokenPending || audio || state?.status !== 'ready') return;
   const question = spokenPending;
   spokenPending = undefined;
-  if (state.hotkeyOwner === sender && state.capture?.attached) ask(question);
+  if (state.hotkeyOwner === sender && state.capture?.attached) void submitQuestion(question);
 }
 $('compose').addEventListener('submit', event => {
   event.preventDefault();
