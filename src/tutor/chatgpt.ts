@@ -20,8 +20,8 @@ const markSchema = { anyOf: [{ type: "null" }, {
 }] } as const;
 const screenFormat = {
   type: "json_schema", name: "screen_tutoring", strict: true,
-  schema: { type: "object", additionalProperties: false, required: ["answer", "mark"],
-    properties: { answer: { type: "string" }, mark: markSchema } },
+  schema: { type: "object", additionalProperties: false, required: ["mark", "answer"],
+    properties: { mark: markSchema, answer: { type: "string" } } },
 } as const;
 const studyFormat = {
   type: "json_schema", name: "screen_study", strict: true,
@@ -123,6 +123,7 @@ export class ChatGPTConnection {
     let screenOutput = "";
     let screenAnswerLength = 0;
     let screenAnswerClosed = false;
+    let proposed = false;
     const format = input.drawing ? {
       type: "json_schema" as const, name: input.drawing.kind === "flow" ? "desktop_flowchart" : "desktop_sketch",
       strict: true as const, schema: drawingStream ? drawingStepsSchema(input.drawing) : drawingSchema(input.drawing),
@@ -147,6 +148,17 @@ export class ChatGPTConnection {
         if (screenAnswerClosed) return;
         screenOutput += delta;
         if (screenOutput.length > 36_000) throw Error("The screen explanation exceeded its size limit.");
+        // Start target verification while the provider is still writing the answer.
+        if (!proposed && /^\s*\{\s*"mark"\s*:/.test(screenOutput)) {
+          const split = /,\s*"answer"\s*:/.exec(screenOutput);
+          if (!split) return;
+          let prefix;
+          try { prefix = JSON.parse(screenOutput.slice(0, split.index) + "}"); }
+          catch { return; }
+          screen.propose(prefix.mark);
+          proposed = true;
+          screenOutput = "{" + screenOutput.slice(split.index + 1);
+        }
         const leading = /^\s*\{\s*"answer"\s*:\s*"((?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*)(")?/.exec(screenOutput);
         if (!leading) return;
         screenAnswerClosed = !!leading[2];
@@ -182,7 +194,7 @@ export class ChatGPTConnection {
       const { answer, mark } = object(output);
       if (typeof answer !== "string" || !answer.trim()) throw Error("ChatGPT returned no screen explanation.");
       if (answer.length > screenAnswerLength) input.emit(answer.slice(screenAnswerLength));
-      screen?.propose(mark);
+      if (!proposed) screen?.propose(mark);
     }
   }
 }

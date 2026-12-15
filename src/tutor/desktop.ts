@@ -1,4 +1,4 @@
-import { BrowserWindow, nativeImage, screen } from "electron";
+import { BrowserWindow, ipcMain, nativeImage, screen } from "electron";
 import path from "node:path";
 import { sameBounds, type Bounds, type Mark } from "./contracts";
 import type { StudyDiagram } from "./study";
@@ -41,7 +41,29 @@ export class DesktopOverlay {
   private anchorTracking?: AbortController;
   private cursorTimer?: NodeJS.Timeout;
   private marking = false;
+  private independentDiagram = false;
   private drawingToken?: symbol;
+  private nextCueId = 0;
+  private pendingDiagram?: { cueId: number; senderId: number; resolve: () => void; timer: NodeJS.Timeout };
+  private readonly diagramFinished = (event: Electron.IpcMainEvent, cueId: unknown) => {
+    const pending = this.pendingDiagram;
+    if (!pending || event.senderFrame !== event.sender.mainFrame ||
+        !Number.isSafeInteger(cueId) || cueId !== pending.cueId ||
+        event.sender.id !== pending.senderId) return;
+    this.settleDiagram();
+  };
+
+  constructor() {
+    ipcMain.on("tutor:diagram-finished", this.diagramFinished);
+  }
+
+  private settleDiagram(): void {
+    const pending = this.pendingDiagram;
+    if (!pending) return;
+    this.pendingDiagram = undefined;
+    clearTimeout(pending.timer);
+    pending.resolve();
+  }
 
   private async window(display: Electron.Display): Promise<BrowserWindow> {
     const existing = this.windows.get(display.id);
@@ -133,6 +155,7 @@ export class DesktopOverlay {
     const target = await this.drawingWindow(bounds, current);
     if (!target) return;
     const { display, window } = target;
+    this.independentDiagram = false;
     const cursor = screen.getCursorScreenPoint();
     const origin = !reducedMotion && screen.getDisplayNearestPoint(cursor).id === display.id
       ? { x: cursor.x - display.bounds.x + 17, y: cursor.y - display.bounds.y + 21 } : null;
@@ -146,8 +169,11 @@ export class DesktopOverlay {
       });
     };
     render(bounds, mark, true);
-    if (playback && resolveAnchor) {
+    if (playback) {
       const token = this.drawingToken = Symbol();
+      this.markerTimer = setTimeout(() => {
+        if (this.drawingToken === token) this.clearMark();
+      }, 60_000);
       void playback.then(() => {
         if (this.drawingToken === token) this.markerTimer = setTimeout(() => this.clearMark(), 1500);
       });
@@ -180,8 +206,15 @@ export class DesktopOverlay {
     const target = await this.drawingWindow(bounds, current, !!timing?.previousDiagram);
     if (!target) return;
     const { display, window } = target;
+    this.independentDiagram = true;
+    this.settleDiagram();
+    const cueId = ++this.nextCueId;
+    const completion = new Promise<void>(resolve => {
+      const timer = setTimeout(() => this.settleDiagram(), 30_000);
+      this.pendingDiagram = { cueId, senderId: window.webContents.id, resolve, timer };
+    });
     window.webContents.send("tutor:diagram", {
-      diagram, reducedMotion, ...timing,
+      diagram, reducedMotion, ...timing, cueId,
       x: bounds.x - display.bounds.x + bounds.width * region.x,
       y: bounds.y - display.bounds.y + bounds.height * region.y,
       width: bounds.width * region.width, height: bounds.height * region.height,
@@ -192,9 +225,12 @@ export class DesktopOverlay {
     };
     if (playback) void playback.then(expire);
     else expire();
+    await completion;
   }
 
   clearMark(): void {
+    this.settleDiagram();
+    this.independentDiagram = false;
     this.drawingToken = undefined;
     this.anchorTracking?.abort();
     this.anchorTracking = undefined;
@@ -208,6 +244,10 @@ export class DesktopOverlay {
         window.hide();
       }
     }
+  }
+
+  clearAnnotation(): void {
+    if (!this.independentDiagram) this.clearMark();
   }
 
   stopCursor(): void {

@@ -310,7 +310,7 @@ try {
 } finally { $speech.Dispose(); $audio.Dispose() }
 `;
 
-function runScript(script: string, input: string, signal: AbortSignal, timeout: number, onStart?: (durationMs?: number) => void): Promise<string> {
+function runScript(script: string, input: string, signal: AbortSignal, timeout: number, onStart?: (durationMs?: number, startedAtMs?: number) => void): Promise<string> {
   signal.throwIfAborted();
   if (process.platform !== "win32") return Promise.reject(Error("This feature requires Windows."));
   return new Promise((resolve, reject) => {
@@ -435,7 +435,7 @@ export async function resolveWindowAnchor(target: WindowIdentity, label: string,
   return { bounds, region: result.labelBounds };
 }
 
-const kokoroWorker = String.raw`import io, json, queue, sys, threading, winsound, soundfile
+const kokoroWorker = String.raw`import io, json, queue, sys, threading, time, winsound, soundfile
 from kokoro_onnx import Kokoro
 voice = Kokoro(sys.argv[1], sys.argv[2])
 ready = {}
@@ -445,7 +445,7 @@ def play_audio():
     while True:
         key, audio, duration = playback.get()
         try:
-            print("playing " + key + " " + str(duration), flush=True)
+            print("playing " + key + " " + str(duration) + " " + str(time.time_ns() // 1000000), flush=True)
             winsound.PlaySound(audio, winsound.SND_MEMORY)
             print("played " + key, flush=True)
         except Exception:
@@ -462,7 +462,7 @@ for line in sys.stdin.buffer:
             samples, rate = voice.create(request["text"], voice="af_heart", speed=request["speed"], lang="en-us")
             with io.BytesIO() as buffer:
                 soundfile.write(buffer, samples, rate, format="WAV", subtype="PCM_16")
-                ready[key] = (buffer.getvalue(), samples.size * 1000 / rate)
+                ready[key] = (buffer.getvalue(), samples.shape[0] * 1000 / rate)
         except Exception:
             ready.pop(key, None)
     elif request["type"] == "play":
@@ -472,8 +472,8 @@ for line in sys.stdin.buffer:
         else:
             print("failed " + key, flush=True)`;
 
-type SpeechItem = { id: string; text: string; slow: boolean; signal: AbortSignal; start?: (durationMs?: number) => void };
-type VoiceWorker = { prepare: (text: string, slow: boolean, signal: AbortSignal) => void; play: (text: string, slow: boolean, signal: AbortSignal, onStart?: (durationMs?: number) => void) => Promise<void>; discard: (signal: AbortSignal) => void; close: () => void };
+type SpeechItem = { id: string; text: string; slow: boolean; signal: AbortSignal; start?: (durationMs?: number, startedAtMs?: number) => void };
+type VoiceWorker = { prepare: (text: string, slow: boolean, signal: AbortSignal) => void; play: (text: string, slow: boolean, signal: AbortSignal, onStart?: (durationMs?: number, startedAtMs?: number) => void) => Promise<void>; discard: (signal: AbortSignal) => void; close: () => void };
 let voiceWorker: VoiceWorker | undefined;
 let voiceWorkerIdle: NodeJS.Timeout | undefined;
 const preparedSpeech: SpeechItem[] = [];
@@ -508,7 +508,9 @@ export function warmSpeech(signal: AbortSignal): void {
     const fields = line.split(" ");
     if (fields[0] === "playing" && pending?.item.id === fields[1]) {
       const duration = Number(fields[2]);
-      pending.item.start?.(Number.isFinite(duration) ? duration : undefined);
+      const startedAtMs = Number(fields[3]);
+      pending.item.start?.(Number.isFinite(duration) ? duration : undefined,
+        Number.isFinite(startedAtMs) ? startedAtMs : undefined);
     }
     if (fields[0] === "played" && pending?.item.id === fields[1]) pending.finish();
     if (fields[0] === "failed") {
@@ -584,7 +586,7 @@ export function closeSpeech(signal: AbortSignal): void {
   }
 }
 
-export async function speak(text: string, signal: AbortSignal, slow = false, onStart?: (durationMs?: number) => void): Promise<void> {
+export async function speak(text: string, signal: AbortSignal, slow = false, onStart?: (durationMs?: number, startedAtMs?: number) => void): Promise<void> {
   signal.throwIfAborted();
   warmSpeech(signal);
   try {

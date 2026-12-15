@@ -19,13 +19,16 @@ const paper = { width: 560, height: 320, ink: '#22324a', rule: '#dbe6f2' };
 const pen = { cyan: '#067c80', blue: '#225ac2', amber: '#a85b12', violet: '#7443a6', white: '#22324a' };
 const handwriting = '"Comic Sans MS", cursive';
 let drawingFrame;
+let drawingGeneration = 0;
 
 window.overlay.onDiagram(data => {
+  const generation = ++drawingGeneration;
   cancelAnimationFrame(drawingFrame);
+  drawingFrame = undefined;
   canvas.hidden = !data;
   if (buddy.dataset.state === 'drawing') buddy.hidden = true;
   if (!data) return;
-  const { diagram, x, y } = data;
+  const { diagram, x, y, cueId } = data;
   const width = Math.floor(Math.min(data.width, data.height * 1.75, 600));
   const height = Math.floor(width / 1.75);
   if (width < 1 || height < 1) { canvas.hidden = true; return; }
@@ -50,6 +53,7 @@ window.overlay.onDiagram(data => {
     ? data.durationMs
     : Math.min(185, 2200 / strokes.length) * strokes.length;
   const draw = () => {
+    if (generation !== drawingGeneration) return;
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, paper.width, paper.height);
     ctx.lineWidth = 1;
@@ -69,7 +73,11 @@ window.overlay.onDiagram(data => {
         position(buddy, left + tip[0] * width / paper.width - 3, top + tip[1] * height / paper.height - 1);
       }
       drawingFrame = requestAnimationFrame(draw);
-    } else if (buddy.dataset.state === 'drawing') buddy.hidden = true;
+    } else {
+      drawingFrame = undefined;
+      if (buddy.dataset.state === 'drawing') buddy.hidden = true;
+      if (Number.isSafeInteger(cueId) && cueId >= 0) window.overlay.diagramFinished(cueId);
+    }
   };
   draw();
 });
@@ -107,9 +115,25 @@ function makeStrokes(ctx, diagram) {
     path.lineTo(toX, toY);
     stroke(path, Math.hypot(toX - x, toY - y), p => [x + (toX - x) * p, y + (toY - y) * p], color);
   };
-  const arrow = (x, y, toX, toY, color) => {
-    line(x, y, toX, toY, color);
-    const angle = Math.atan2(toY - y, toX - x);
+  const arrow = (x, y, toX, toY, color, curved = false) => {
+    let angle = Math.atan2(toY - y, toX - x);
+    if (curved) {
+      const bend = Math.min(36, Math.hypot(toX - x, toY - y) / 3);
+      const cx = (x + toX) / 2 + bend * Math.sin(angle);
+      const cy = (y + toY) / 2 - bend * Math.cos(angle);
+      angle = Math.atan2(toY - cy, toX - cx);
+      strokes.push(p => {
+        const u = 1 - p;
+        const tip = [u*u*x + 2*u*p*cx + p*p*toX, u*u*y + 2*u*p*cy + p*p*toY];
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(u*x + p*cx, u*y + p*cy, ...tip);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+        return tip;
+      });
+    } else line(x, y, toX, toY, color);
     const head = new Path2D();
     const left = [toX - 9 * Math.cos(angle - .62), toY - 9 * Math.sin(angle - .62)];
     const right = [toX - 9 * Math.cos(angle + .62), toY - 9 * Math.sin(angle + .62)];
@@ -120,6 +144,35 @@ function makeStrokes(ctx, diagram) {
       ? left.map((n, i) => n + ([toX, toY][i] - n) * 2 * p)
       : [toX, toY].map((n, i) => n + (right[i] - n) * (2 * p - 1)), color);
   };
+  const component = (kind, x, y, toX, toY, color) => {
+    const dx = toX - x, dy = toY - y;
+    const scale = Math.min(.12, 10 / Math.hypot(dx, dy));
+    const point = (t, offset = 0) => [x + dx*t - dy*scale*offset, y + dy*t + dx*scale*offset];
+    if (kind === 'capacitor') {
+      line(x, y, ...point(.45), color);
+      for (const t of [.45, .55]) line(...point(t, -1.5), ...point(t, 1.5), color);
+      line(...point(.55), toX, toY, color);
+      return;
+    }
+    const points = [point(0), point(.2), ...Array.from({ length: 6 }, (_, i) =>
+      point(.25 + i * .1, i % 2 ? 1 : -1)), point(.8), point(1)];
+    const path = new Path2D();
+    path.moveTo(x, y);
+    for (const point of points.slice(1)) path.lineTo(...point);
+    trace(path, points, color, false);
+  };
+  const trace = (path, points, color, fill) => {
+    const lengths = [0];
+    for (let i = 1; i < points.length; i++) lengths.push(lengths[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+    const tip = p => {
+      const distance = p * lengths[lengths.length - 1];
+      let i = lengths.findIndex(length => length >= distance);
+      if (i < 1) i = 1;
+      const part = (distance - lengths[i - 1]) / (lengths[i] - lengths[i - 1] || 1);
+      return points[i - 1].map((value, axis) => value + (points[i][axis] - value) * part);
+    };
+    stroke(path, lengths[lengths.length - 1], tip, color, fill);
+  };
   const shape = (x, y, w, h, color, ellipse = false) => {
     const path = new Path2D();
     if (ellipse) {
@@ -128,16 +181,7 @@ function makeStrokes(ctx, diagram) {
         x + w * (1 + Math.cos(i / 1024 * Math.PI * 2)) / 2,
         y + h * (1 + Math.sin(i / 1024 * Math.PI * 2)) / 2,
       ]);
-      const lengths = [0];
-      for (let i = 1; i < points.length; i++) lengths.push(lengths[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
-      const tip = p => {
-        const distance = p * lengths[lengths.length - 1];
-        let i = lengths.findIndex(length => length >= distance);
-        if (i < 1) i = 1;
-        const part = (distance - lengths[i - 1]) / (lengths[i] - lengths[i - 1] || 1);
-        return points[i - 1].map((value, axis) => value + (points[i][axis] - value) * part);
-      };
-      stroke(path, lengths[lengths.length - 1], tip, color, true);
+      trace(path, points, color, true);
     } else {
       const directionX = Math.sign(w) || 1;
       const directionY = Math.sign(h) || 1;
@@ -231,6 +275,8 @@ function makeStrokes(ctx, diagram) {
       const toY = 101 + item.toY * 180;
       if (item.shape === 'text') label(text, x, y, 534 - x, pen[color]);
       else if (item.shape === 'arrow') arrow(x, y, toX, toY, pen[color]);
+      else if (item.shape === 'curved-arrow') arrow(x, y, toX, toY, pen[color], true);
+      else if (item.shape === 'resistor' || item.shape === 'capacitor') component(item.shape, x, y, toX, toY, pen[color]);
       else if (item.shape === 'line') line(x, y, toX, toY, pen[color]);
       else shape(x, y, toX - x, toY - y, pen[color], item.shape === 'ellipse');
     }

@@ -56,6 +56,9 @@
 - [ ] Add course workspaces, searchable notes, PDF ingestion and page citations, editable
   learning memory, mastery tracking, and exam practice.
 
+- [ ] Measure live Kokoro audio onset and cursor drift across devices. Timing currently
+  follows playback calls and clip duration, with no word-level alignment.
+
 ## Phase 6 · Release
 
 - [ ] Verify display scaling and multiple monitors, complete accessibility checks, test an

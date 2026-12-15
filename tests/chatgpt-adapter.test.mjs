@@ -78,7 +78,25 @@ test('a screen turn sends one inline image and requests structured output throug
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test('Omni emits the screen answer before the mark and uses low effort for the ordinary turn', async () => {
+test('Omni starts target verification before narration and emits the mark only once', async () => {
+  const connection = new ChatGPTConnection(() => {});
+  connection.state = { status: 'connected', sharing: true };
+  const events = [];
+  const mark = { type: 'box', label: 'R1' };
+  const text = JSON.stringify({ mark, answer: 'Check R1.' });
+  connection.client = async () => ({ streamResponse(request) {
+    assert.deepEqual(Object.keys(request.attachment.format.schema.properties), ['mark', 'answer']);
+    for (const char of text) request.onDelta(char);
+    assert.deepEqual(events[0], mark);
+    assert.equal(events.slice(1).join(''), 'Check R1.');
+    return { text };
+  } });
+  await connection.stream({ model: options.model, question: options.input[0], signal: new AbortController().signal,
+    emit: text => events.push(text), screen: { jpeg: '/9j/2Q==', propose: mark => events.push(mark) } });
+  assert.deepEqual(events, [mark, ...'Check R1.']);
+});
+
+test('Omni handles answer-first screen responses and uses low effort for the ordinary turn', async () => {
   const connection = new ChatGPTConnection(() => {});
   connection.state = { status: 'connected', sharing: true };
   const events = [];

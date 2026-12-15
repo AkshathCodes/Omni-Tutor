@@ -34,3 +34,9 @@ The native companion fixture verifies that the workspace stays closed at startup
 The screen-question fixture checks that Frontier receives both a manually staged screenshot and a newly captured window for a typed screen question. Without a capture or selected window, no provider is called.
 
 Run `tests/electron-voice-flow.cjs` with Windows Electron to check desktop drawings. It verifies that a screen-grounded sketch receives the selected screenshot, a missing capture skips the provider, and the white canvas appears with progressive strokes and Comic Sans labels. It also verifies that the Frontier adapter routes a spoken flowchart request into a desktop drawing with a mocked model response. A live GPT-6.1 Terra run generated and rendered a flowchart from a synthetic heap slide in about seven seconds. `node tests/windows-capture.cjs` verifies that the shortcut monitor initializes and that native capture rejects the taskbar as a study window. The physical Ctrl + Left Alt gesture still needs a manual check.
+## Playback synchronization
+
+Run `node_modules\.bin\electron.cmd tests/electron-voice-flow.cjs` after compiling.
+The synthetic test delays a renderer acknowledgment, checks that the next sentence waits,
+and interrupts a second turn. It also renders a two-resistor voltage divider.
+Live audio latency still needs measurement with Kokoro and a physical output device.

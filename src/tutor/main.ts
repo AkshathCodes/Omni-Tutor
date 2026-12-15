@@ -131,7 +131,9 @@ function start(): void {
     overlay.clearMark();
     notify();
   }
+  let canvasRevision = 0;
   function clear(): void {
+    canvasRevision++;
     capturing?.abort();
     if (hotkeyTurn) {
       clearTimeout(hotkeyTimeout);
@@ -286,7 +288,13 @@ function start(): void {
     clearTimeout(captureExpiry);
     capture = frame;
     attachmentAvailable = true;
-    captureExpiry = setTimeout(() => { clear(); notify(); }, 120_000);
+    captureExpiry = setTimeout(() => {
+      capture = null;
+      attachmentAvailable = false;
+      mark = null;
+      overlay.clearAnnotation();
+      notify();
+    }, 120_000);
   }
 
   async function drawHotkeyMark(frame: Capture, candidate: Mark, signal: AbortSignal,
@@ -597,8 +605,12 @@ function start(): void {
     const question = input.trim();
     const drawingIntent = drawingRequest(question);
     let attached = attachmentAvailable && capture && Date.now() - capture.capturedAt < 120_000 ? capture : null;
+    if (hotkey && drawingIntent && !drawingIntent.useScreen) {
+      attached = null;
+      attachmentAvailable = false;
+    }
     if ((drawingIntent?.useScreen ?? wantsCurrentScreen(question)) &&
-        (!attached || (drawingIntent && Date.now() - attached.capturedAt >= 30_000))) {
+        (!attached || Date.now() - attached.capturedAt >= 30_000)) {
       const source = attached?.source ?? target;
       if (!source || !owner?.isVisible()) {
         error = "Open Omni over your study window or use Screen to attach a screenshot, then send the question.";
@@ -714,16 +726,18 @@ function start(): void {
       void overlay.prepare(display.workArea).catch(() => {});
     }
     const currentTurn = () => generation === controller && !signal.aborted;
+    const revision = canvasRevision;
+    let annotationReady: Promise<void> | undefined;
     async function present(text: string, diagram?: StudyDiagram): Promise<void> {
       if (!currentTurn()) return;
       let drawing: Promise<void> | undefined;
-      const start = (durationMs?: number) => {
+      const start = (durationMs?: number, startedAt = Date.now()) => {
         if (!diagram || drawing || !currentTurn()) return;
         if (owner?.isFocused()) owner.blur();
-        const current = () => currentTurn() && (!frame || capture === frame);
+        const current = () => currentTurn() && revision === canvasRevision;
         drawing = overlay.illustrate(display.workArea, { x: .04, y: .08, width: .92, height: .86 },
           diagram, turnSettings.reducedMotion, current, narrate ? playback : undefined,
-          { startedAt: Date.now(), durationMs: durationMs ?? (narrate && text ? Math.max(900, text.split(/\s+/).length * 360) : undefined),
+          { startedAt, durationMs: durationMs ?? (narrate && text ? Math.max(900, text.split(/\s+/).length * 360) : undefined),
             previousDiagram })
           .catch(() => { if (currentTurn()) error = "Omni could not open the desktop canvas."; });
         previousDiagram = diagram;
@@ -747,6 +761,11 @@ function start(): void {
       speech = speech.then(async () => {
         queuedLines.shift();
         if (!currentTurn()) return;
+        if (annotationReady) {
+          if (narrate && text) prepareSpeech(text, signal);
+          await annotationReady;
+          if (!currentTurn()) return;
+        }
         speaking = true;
         const active = present(text, diagram);
         if (narrate && queuedLines[0]) prepareSpeech(queuedLines[0], signal);
@@ -794,6 +813,11 @@ function start(): void {
             onStudyStep: guide ? step => guide.push(step) : undefined, propose: value => {
             proposals.current = validateAnnotation({ ...object(value), frameId: screenFrame.id },
               screenFrame, screenFrame.capturedAt);
+            if (proposals.current && currentTurn() && capture === screenFrame) {
+              mark = proposals.current;
+              notify();
+              annotationReady = drawHotkeyMark(screenFrame, mark, signal, false, narrate ? playback : undefined);
+            }
           } } } : {}) });
         if (guide) {
           signal.addEventListener("abort", () => guide.finish(signal.reason), { once: true });
@@ -803,6 +827,7 @@ function start(): void {
         await streamOllama(turn);
         if (!draft.trim() && proposals.current) await streamOllama({ ...turn, mark: undefined });
       }
+      if (!guide) clearTimeout(timeout);
       if (guide && screenFrame) {
         const waitForNext = () => !notchOpen ? Promise.resolve() : new Promise<void>(resolve => {
           const resume = () => {
@@ -830,7 +855,7 @@ function start(): void {
             if (owner?.isFocused()) owner.blur();
             await drawHotkeyMark(screenFrame, mark, signal, false, narrate ? playback : undefined);
           }
-          await present(narrationText(step.narration), !mark && capture === screenFrame ? step.diagram : undefined);
+          await present(narrationText(step.narration), !mark ? step.diagram : undefined);
           status = "responding";
           notify();
         }, waitForNext);
@@ -843,7 +868,8 @@ function start(): void {
         mark = candidate;
         notify();
       }
-      if (candidate && screenFrame && capture === screenFrame && !signal.aborted) {
+      if (annotationReady) await annotationReady;
+      else if (candidate && screenFrame && capture === screenFrame && !signal.aborted) {
         mark = candidate;
         notify();
         await drawHotkeyMark(screenFrame, candidate, signal, false, narrate ? playback : undefined);

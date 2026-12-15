@@ -1,6 +1,6 @@
 import { object } from "./contracts";
 
-export const sketchShapes = ["arrow", "line", "box", "ellipse", "text"] as const;
+export const sketchShapes = ["arrow", "line", "box", "ellipse", "text", "resistor", "capacitor", "curved-arrow"] as const;
 export const sketchColors = ["cyan", "blue", "amber", "violet", "white"] as const;
 type SketchItem = { shape: typeof sketchShapes[number]; color: typeof sketchColors[number];
   x: number; y: number; toX: number; toY: number; text: string };
@@ -24,6 +24,8 @@ export function drawingRequest(text: string): DrawingRequest | null {
     /\bwhat (?:i(?:'m| am) (?:seeing|looking at)|you see)\b/i.test(subject) ||
     /\b(?:this|the) (?:code|diagram|process|content|problem) (?:you see|here)\b/i.test(subject) ||
     /\b(?:flow[ -]?chart|diagram|sketch|visuals?)\s+(?:and\s+)?(?:explain|show)\s+how this works\b/i.test(subject) ||
+    /\b(?:of|from|based on|for) (?:this|that) (?:function|method|code|circuit|diagram|process|workflow|problem)\b/i.test(subject) ||
+    /\b(?:the|this|that) (?:function|method|code|circuit|diagram|process|workflow|problem)\b.*\bon (?:my|the|this) screen\b/i.test(question) ||
     /\b(?:from|based on|of|for|sketch|draw|visualize) (?:this|that)(?: (?:code|diagram|process|content|problem))?(?=(?:\s+here)?[.!?\s]*$)/i.test(subject) ||
     /\b(?:from|based on|in|of) (?:this|my|current|the current) (?:screen|screenshot|window|page)\b/i.test(subject);
   if (/\bflow[ -]?chart\b/i.test(question) || (useScreen && /\b(?:draw|sketch|visualize)\b.*\b(?:workflow|process)\b/i.test(question))) {
@@ -136,6 +138,7 @@ export function drawingInstructions(request: DrawingRequest, streaming = false):
     ? " Create a flowchart with two to four ordered node labels, at most 36 characters per label."
     : " Draw a sketch with up to twelve items in pen order. Use normalized x/y and toX/toY in the range 0 to 1. " +
       "For boxes and ellipses, give the top-left and bottom-right corners. Text uses x/y as its baseline. " +
+      "Use resistor and capacitor endpoints for circuit terminals, lines for wires, and curved-arrow for feedback. " +
       "Use short text labels, at most 32 characters. On other items use empty text.";
   return (streaming
     ? " Return a steps array with one to three entries by default, and up to six only when needed. Each entry must " +
@@ -202,6 +205,7 @@ function readDiagram(value: unknown): StudyDiagram | undefined {
     if (!validShape || !validColor || !unit(x) || !unit(y) || !unit(toX) || !unit(toY) ||
         typeof text !== "string" || text.length > 32) return;
     if ((shape === "box" || shape === "ellipse") && (toX <= x || toY <= y)) return;
+    if ((shape === "resistor" || shape === "capacitor" || shape === "curved-arrow") && x === toX && y === toY) return;
     sketch.push({ shape: validShape, color: validColor, x, y, toX, toY, text });
   }
   return { kind, title, items: sketch };

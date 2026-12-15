@@ -7,4 +7,7 @@ contextBridge.exposeInMainWorld("overlay", Object.freeze({
     ipcRenderer.on("tutor:mark", (_event, data) => listener(data)),
   onDiagram: (listener: (data: unknown) => void) =>
     ipcRenderer.on("tutor:diagram", (_event, data) => listener(data)),
+  diagramFinished: (cueId: number) => {
+    if (Number.isSafeInteger(cueId) && cueId >= 0) ipcRenderer.send("tutor:diagram-finished", cueId);
+  },
 }));
