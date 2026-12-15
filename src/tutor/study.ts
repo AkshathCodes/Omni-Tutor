@@ -7,34 +7,161 @@ type SketchItem = { shape: typeof sketchShapes[number]; color: typeof sketchColo
 export type StudyDiagram = { kind: "flow" | "pressure-depth"; title: string; labels: string[] } |
   { kind: "sketch"; title: string; items: SketchItem[] };
 export type StudyStep = { title: string; explanation: string; narration: string; mark: unknown; diagram?: StudyDiagram };
-export type FlowDiagram = Extract<StudyDiagram, { labels: string[] }> & { kind: "flow" };
+export type DrawingRequest = { kind: "flow" | "sketch"; useScreen: boolean };
+export type DrawingTurn = DrawingRequest & { show: (diagram: StudyDiagram) => void;
+  step?: (diagram: StudyDiagram | null, narration: string) => void };
+export type DrawingStep = { diagram: StudyDiagram | null; narration: string };
 
-export function isFlowRequest(text: string): boolean {
-  return /\bflow[ -]?chart\b/i.test(text) &&
-    /\b(?:draw|make|create|show|build|visualize|sketch|generate)\b/i.test(text) &&
-    !/\b(?:mermaid|ascii|plantuml|graphviz)\b/i.test(text);
+export function drawingRequest(text: string): DrawingRequest | null {
+  const question = text.replace(/’/g, "'")
+    .replace(/\bdrawflow(?=[\s-]*chart\b)/gi, "draw flow")
+    .replace(/\bcreative (?=(?:flow[ -]?chart|visuals?|diagram|sketch|illustration)\b)/gi, "create a ");
+  if (/\b(?:mermaid|ascii|plantuml|graphviz)\b/i.test(question) ||
+      !/\b(?:draw|make|create|show|build|visualize|sketch|generate)\b/i.test(question)) return null;
+  const subject = question.replace(/\b(?:going on|happening) (?:on )?(?:my|the|this) screen\b/gi, "happening here")
+    .replace(/\bon (?:my|the|this) screen\b/gi, "here");
+  const useScreen = /\bwhat(?:'s| is) (?:shown|here|(?:happening|going on)(?=\s+here\b|[.!?\s]*$))/i.test(subject) ||
+    /\bwhat (?:i(?:'m| am) (?:seeing|looking at)|you see)\b/i.test(subject) ||
+    /\b(?:this|the) (?:code|diagram|process|content|problem) (?:you see|here)\b/i.test(subject) ||
+    /\b(?:flow[ -]?chart|diagram|sketch|visuals?)\s+(?:and\s+)?(?:explain|show)\s+how this works\b/i.test(subject) ||
+    /\b(?:from|based on|of|for|sketch|draw|visualize) (?:this|that)(?: (?:code|diagram|process|content|problem))?(?=(?:\s+here)?[.!?\s]*$)/i.test(subject) ||
+    /\b(?:from|based on|in|of) (?:this|my|current|the current) (?:screen|screenshot|window|page)\b/i.test(subject);
+  if (/\bflow[ -]?chart\b/i.test(question) || (useScreen && /\b(?:draw|sketch|visualize)\b.*\b(?:workflow|process)\b/i.test(question))) {
+    return { kind: "flow", useScreen };
+  }
+  return /\b(?:draw|sketch|visualize|diagram|illustration|whiteboard|visuals)\b|\ba visual\b/i.test(question)
+    ? { kind: "sketch", useScreen } : null;
 }
 
-export const flowSchema = {
-  type: "object", additionalProperties: false, required: ["diagram", "answer"],
-  properties: { diagram: {
-    type: "object", additionalProperties: false, required: ["kind", "title", "labels"],
-    properties: { kind: { type: "string", enum: ["flow"] }, title: { type: "string" },
-      labels: { type: "array", items: { type: "string" } } },
-  }, answer: { type: "string" } },
+const labeledDiagramSchema = (kind: readonly string[]) => ({
+  type: "object", additionalProperties: false, required: ["kind", "title", "labels"],
+  properties: { kind: { type: "string", enum: kind }, title: { type: "string" },
+    labels: { type: "array", items: { type: "string" } } },
+}) as const;
+
+const sketchDiagramSchema = {
+  type: "object", additionalProperties: false, required: ["kind", "title", "items"],
+  properties: { kind: { type: "string", enum: ["sketch"] }, title: { type: "string" },
+    items: { type: "array", items: { type: "object", additionalProperties: false,
+      required: ["shape", "color", "x", "y", "toX", "toY", "text"],
+      properties: { shape: { type: "string", enum: sketchShapes }, color: { type: "string", enum: sketchColors },
+        x: { type: "number" }, y: { type: "number" }, toX: { type: "number" }, toY: { type: "number" },
+        text: { type: "string" } } } } },
 } as const;
 
-export const flowInstructions = "Create one on-screen flowchart of the actual requested process. Provide a short title " +
-  "and two to four ordered node labels, at most 36 characters each. Give a concise, spoken-friendly explanation " +
-  "in the answer field. Leave the chart itself out of the answer. Do not use Markdown, ASCII art, or Mermaid.";
+export const studyDiagramSchema = { anyOf: [{ type: "null" }, labeledDiagramSchema(["flow", "pressure-depth"]), sketchDiagramSchema] } as const;
 
-export function readFlowAnswer(value: unknown): { diagram: FlowDiagram; answer: string } {
+export function drawingSchema(request: DrawingRequest) {
+  const diagram = request.kind === "flow" ? labeledDiagramSchema(["flow"]) : sketchDiagramSchema;
+  return { type: "object", additionalProperties: false, required: ["diagram", "answer"],
+    properties: { diagram: request.useScreen ? { anyOf: [{ type: "null" }, diagram] } : diagram,
+      answer: { type: "string" } } } as const;
+}
+
+export function drawingStepsSchema(request: DrawingRequest) {
+  const diagram = request.kind === "flow" ? labeledDiagramSchema(["flow"]) : sketchDiagramSchema;
+  return { type: "object", additionalProperties: false, required: ["steps"], properties: {
+    steps: { type: "array", minItems: 1, maxItems: 6, items: { type: "object", additionalProperties: false,
+      required: ["diagram", "narration"], properties: {
+        diagram: request.useScreen ? { anyOf: [{ type: "null" }, diagram] } : diagram,
+        narration: { type: "string" },
+      } } },
+  } } as const;
+}
+
+export function readDrawingSteps(value: unknown, request: DrawingRequest): DrawingStep[] {
+  const { steps } = object(value);
+  if (!Array.isArray(steps) || steps.length < 1 || steps.length > 6) throw Error("The drawing needs one to six steps.");
+  return steps.map(value => {
+    const { diagram, narration } = object(value);
+    const visual = readDiagram(diagram);
+    if ((visual?.kind !== request.kind && !(diagram === null && request.useScreen)) ||
+        typeof narration !== "string" || !narration.trim() || narration.length > 550) {
+      throw Error("The model did not return a usable drawing step.");
+    }
+    return { diagram: visual ?? null, narration: narration.trim() };
+  });
+}
+
+export class DrawingStream {
+  private buffer = "";
+  private inArray = false;
+  private count = 0;
+  constructor(private readonly request: DrawingRequest, private readonly show: (step: DrawingStep) => void) {}
+
+  push(chunk: string): void {
+    this.buffer += chunk;
+    if (this.buffer.length > 30_000) throw Error("The drawing response exceeded its size limit.");
+    if (!this.inArray) {
+      const prefix = /^\s*\{\s*"steps"\s*:\s*\[/.exec(this.buffer);
+      if (!prefix) return;
+      this.buffer = this.buffer.slice(prefix[0].length);
+      this.inArray = true;
+    }
+    this.buffer = this.buffer.trimStart().replace(/^,\s*/, "");
+    while (this.buffer.trimStart().startsWith("{")) {
+      this.buffer = this.buffer.trimStart();
+      let depth = 0, quoted = false, escaped = false, end = -1;
+      for (let i = 0; i < this.buffer.length; i++) {
+        const char = this.buffer[i];
+        if (quoted) {
+          if (escaped) escaped = false;
+          else if (char === "\\") escaped = true;
+          else if (char === '"') quoted = false;
+        } else if (char === '"') quoted = true;
+        else if (char === "{") depth++;
+        else if (char === "}" && --depth === 0) { end = i + 1; break; }
+      }
+      if (end < 0) return;
+      if (++this.count > 6) throw Error("The drawing response exceeded six steps.");
+      const step = readDrawingSteps({ steps: [JSON.parse(this.buffer.slice(0, end))] }, this.request)[0];
+      this.show(step);
+      this.buffer = this.buffer.slice(end).trimStart();
+      if (this.buffer.startsWith(",")) this.buffer = this.buffer.slice(1);
+      else break;
+    }
+  }
+
+  complete(steps: DrawingStep[]): void {
+    if (!this.count) {
+      for (const step of steps) this.show(step);
+      this.count = steps.length;
+    }
+    if (steps.length !== this.count) throw Error("The drawing stream was incomplete.");
+  }
+}
+
+export function drawingInstructions(request: DrawingRequest, streaming = false): string {
+  const geometry = request.kind === "flow"
+    ? " Create a flowchart with two to four ordered node labels, at most 36 characters per label."
+    : " Draw a sketch with up to twelve items in pen order. Use normalized x/y and toX/toY in the range 0 to 1. " +
+      "For boxes and ellipses, give the top-left and bottom-right corners. Text uses x/y as its baseline. " +
+      "Use short text labels, at most 32 characters. On other items use empty text.";
+  return (streaming
+    ? " Return a steps array with one to three entries by default, and up to six only when needed. Each entry must " +
+      "include a complete cumulative diagram containing all drawing content so far, plus one short natural spoken " +
+      "cue for that step. Preserve every prior label or shape exactly and in the same order, and keep the same title " +
+      "in every diagram. Do not repeat prior narration or include a separate final answer. Use a short title." + geometry
+    : " Create one diagram for Omni's desktop canvas. Use a short title." + geometry) +
+    (request.useScreen
+      ? " Ground the drawing in the supplied current screenshot. First identify the actual on-screen subject. " +
+        "Use its visible words, objects, or code to label the drawing. If the relevant details are unreadable " +
+        "or unavailable, return a null diagram and explain what is missing. Do not substitute a generic example."
+      : "") +
+    (streaming ? " Leave out ASCII art, fenced code, and text-only diagrams."
+      : " Put the visual in diagram. In answer, give one or two short conversational sentences in plain text. " +
+        "Describe the key takeaway while Omni draws, in the same order as the visual. Add depth only when requested or needed. " +
+        "Leave out ASCII art, fenced code, and text-only diagrams.");
+}
+
+export function readDrawingAnswer(value: unknown, request: DrawingRequest): { diagram: StudyDiagram | null; answer: string } {
   const { diagram, answer } = object(value);
   const visual = readDiagram(diagram);
-  if (visual?.kind !== "flow" || typeof answer !== "string" || !answer.trim() || answer.length > 1400) {
-    throw Error("The model did not return a usable desktop flowchart.");
+  if ((visual?.kind !== request.kind && !(diagram === null && request.useScreen)) ||
+      typeof answer !== "string" || !answer.trim() || answer.length > 1400) {
+    throw Error("The model did not return a usable desktop drawing.");
   }
-  return { diagram: { ...visual, kind: "flow" }, answer: answer.trim() };
+  return { diagram: visual ?? null, answer: answer.trim() };
 }
 
 export function isStudyRequest(text: string): boolean {

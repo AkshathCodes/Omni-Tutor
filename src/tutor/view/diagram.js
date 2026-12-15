@@ -20,7 +20,7 @@
     }
   }
   function text(value, x, y, size, color, style = '600') {
-    c.font = style + ' ' + size + 'px "Segoe UI", sans-serif';
+    c.font = style + ' ' + size + 'px "Comic Sans MS", cursive';
     c.fillStyle = color;
     c.fillText(value, x, y);
   }

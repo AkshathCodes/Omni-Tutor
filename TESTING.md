@@ -1,5 +1,7 @@
 # Verification
 
+The Windows voice-flow fixture uses a simulated 15-second clip to check that the cursor keeps drawing past the former 2.2-second cap. It checks two cumulative streamed steps and one-line speech lookahead. A separate two-line Kokoro playback check measured 3051 ms and 1579 ms of synthesized audio. The interval between completion and the next playback callback was below one millisecond on that run. Speaker latency and physical interruption still need a manual check.
+
 | Command or check | Observed result |
 | --- | --- |
 | `npm test` | 23 tests passed, 0 failed. Includes Local and Frontier routing, screen-question detection, settings migration, early screen-answer streaming, guided lessons, and JPEG input. |
@@ -30,3 +32,5 @@ The native lesson fixture holds the simulated model response open until the firs
 The native companion fixture verifies that the workspace stays closed at startup, typed and hotkey questions stay in the companion, and Local makes no ChatGPT request. It also checks that a shortcut pressed in the companion reuses the selected study window and that a missing capture leaves the transcript for an explicit text-only send. It intercepts playback and uses synthetic responses for both providers.
 
 The screen-question fixture checks that Frontier receives both a manually staged screenshot and a newly captured window for a typed screen question. Without a capture or selected window, no provider is called.
+
+Run `tests/electron-voice-flow.cjs` with Windows Electron to check desktop drawings. It verifies that a screen-grounded sketch receives the selected screenshot, a missing capture skips the provider, and the white canvas appears with progressive strokes and Comic Sans labels. It also verifies that the Frontier adapter routes a spoken flowchart request into a desktop drawing with a mocked model response. A live GPT-6.1 Terra run generated and rendered a flowchart from a synthetic heap slide in about seven seconds. `node tests/windows-capture.cjs` verifies that the shortcut monitor initializes and that native capture rejects the taskbar as a study window. The physical Ctrl + Left Alt gesture still needs a manual check.

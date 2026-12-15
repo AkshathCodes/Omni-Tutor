@@ -9,8 +9,8 @@ import { listModels, sampleFrame, streamDemo, streamOllama } from "./providers";
 import { cleanSettings, loadData, saveData, type Session } from "./store";
 import { notchBounds } from "./notch";
 import { ChatGPTConnection } from "./chatgpt";
-import { closeSpeech, findWhisper, getTarget, resolveWindowAnchor, takeCapture, speak, transcribe, warmSpeech, watchHotkey, type Capture, type ScreenTarget, type WindowIdentity } from "./windows";
-import { isFlowRequest, isStudyRequest, presentStudy, StudyFeed, type FlowDiagram, type StudyDiagram } from "./study";
+import { closeSpeech, findWhisper, getTarget, prepareSpeech, resolveWindowAnchor, takeCapture, speak, transcribe, warmSpeech, watchHotkey, type Capture, type ScreenTarget, type WindowIdentity } from "./windows";
+import { drawingRequest, isStudyRequest, presentStudy, StudyFeed, type DrawingTurn, type StudyDiagram } from "./study";
 import { NarrationBuffer, narrationText } from "./narration";
 
 const name = "Omni Tutor";
@@ -273,7 +273,9 @@ function start(): void {
     notify();
   }
 
+  let interruptedBy: WindowIdentity | undefined;
   function releaseHotkey(): void {
+    interruptedBy = undefined;
     if (!hotkeyTurn?.held) return;
     clearTimeout(hotkeyTimeout);
     hotkeyTurn.held = false;
@@ -287,22 +289,18 @@ function start(): void {
     captureExpiry = setTimeout(() => { clear(); notify(); }, 120_000);
   }
 
-  async function drawHotkeyMark(frame: Capture, candidate: Mark | null, signal: AbortSignal,
-    local = false, diagram?: StudyDiagram): Promise<void> {
-    if (!frame.bounds || frame.source.kind !== "window" || (!candidate && !diagram)) return;
+  async function drawHotkeyMark(frame: Capture, candidate: Mark, signal: AbortSignal,
+    local = false, playback?: Promise<void>): Promise<void> {
+    if (!frame.bounds || frame.source.kind !== "window") return;
     const check = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
     const label = (candidate?.type === "circle" || candidate?.type === "box" || candidate?.type === "underline")
       ? candidate.label : undefined;
-    const region = candidate ?? { x: .41, y: .47, width: .55, height: .49 };
+    const region = candidate;
     const fresh = await takeCapture(frame.source, check, { visibleRegion: region, label }).catch(() => null);
     if (!fresh?.bounds || !sameBounds(fresh.bounds, frame.bounds) ||
         !(local || studyProgress ? sameMarkPixels(frame, fresh, region) : fresh.fingerprint === frame.fingerprint) ||
         check.aborted || capture !== frame) return;
-    const current = () => !check.aborted && capture === frame;
-    if (!candidate && diagram) {
-      await overlay.illustrate(fresh.bounds, region, diagram, settings.reducedMotion, current).catch(() => {});
-      return;
-    }
+    const current = () => !signal.aborted && capture === frame;
     const verified = validateAnnotation({ ...candidate, frameId: fresh.id }, fresh);
     if (!verified) return;
     const snapped = label && !local ? alignMarkToLabel(verified, fresh.labelBounds, fresh) : verified;
@@ -314,7 +312,7 @@ function start(): void {
     const labelBounds = fresh.labelBounds;
     const anchored = !!labelBounds && (local ? sameBounds(aligned, labelBounds) : aligned !== verified);
     const resolve = anchored && label && labelId
-      ? (tracking: AbortSignal) => resolveWindowAnchor(targetWindow, label, labelId, AbortSignal.any([check, tracking]))
+      ? (tracking: AbortSignal) => resolveWindowAnchor(targetWindow, label, labelId, AbortSignal.any([signal, tracking]))
       : undefined;
     // The resolver verifies visibility of the exact element bounds on every update.
     const drawable = resolve && labelBounds
@@ -326,10 +324,15 @@ function start(): void {
       notify();
     }
     await overlay.mark(fresh.bounds, drawable, settings.reducedMotion, current,
-      studyProgress ? 12_000 : resolve ? 5_000 : undefined, resolve).catch(() => {});
+      studyProgress ? 12_000 : resolve ? 5_000 : undefined, resolve, playback).catch(() => {});
   }
 
   async function startHotkey(foreground: WindowIdentity): Promise<void> {
+    if (generation && !capturing && !quitting && status !== "capturing") {
+      interruptedBy = foreground;
+      stop();
+      return;
+    }
     if (quitting || panelOpening || capturing || generation ||
         speechRecognition || microphone !== null) return;
     const companionHandle = foreground.owner === process.pid && notchOpen ? floating?.getNativeWindowHandle() : undefined;
@@ -356,14 +359,14 @@ function start(): void {
     notify();
     try {
       if (!source) {
-        error = "Focus the study window and hold the shortcut again, or send a text-only question here.";
+        error = "Focus the study window and hold Ctrl + Left Alt again, or send a text-only question here.";
         return;
       }
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(16000)]);
       const frame = await takeCapture(source, signal);
       if (!controller.signal.aborted) rememberCapture(frame);
     } catch {
-      if (!controller.signal.aborted) error = "Windows could not capture that study window. Try another window or send a text-only question here.";
+      if (!controller.signal.aborted) error = "Windows could not capture a study window. Focus it and hold Ctrl + Left Alt again.";
     } finally {
       capturing = undefined;
       if (microphone === null && !speechRecognition) status = "ready";
@@ -463,7 +466,7 @@ function start(): void {
       typeof displayId === "number" && Number.isInteger(displayId)
       ? { kind: "display" as const, target: displayId } : null;
     if (!source) {
-      error = "Open the companion over the window you want to share with Ctrl + Shift + Space.";
+      error = "Focus the study window and hold Ctrl + Left Alt, or select a display here.";
       notify();
       return;
     }
@@ -592,12 +595,12 @@ function start(): void {
     const turnSettings = settings;
     const owner = BrowserWindow.fromWebContents(event.sender);
     const question = input.trim();
-    const wantsFlow = isFlowRequest(question);
-    const screenQuestion = wantsFlow ? question.replace(
-      /(?<!what's |what is |content |window |problem |code |text )\bon (?:my|the|this) screen\b/gi, "") : question;
+    const drawingIntent = drawingRequest(question);
     let attached = attachmentAvailable && capture && Date.now() - capture.capturedAt < 120_000 ? capture : null;
-    if (wantsCurrentScreen(screenQuestion) && !attached) {
-      if (target?.kind !== "window" || !owner?.isVisible()) {
+    if ((drawingIntent?.useScreen ?? wantsCurrentScreen(question)) &&
+        (!attached || (drawingIntent && Date.now() - attached.capturedAt >= 30_000))) {
+      const source = attached?.source ?? target;
+      if (!source || !owner?.isVisible()) {
         error = "Open Omni over your study window or use Screen to attach a screenshot, then send the question.";
         notify();
         return false;
@@ -608,7 +611,7 @@ function start(): void {
       error = "";
       notify();
       try {
-        attached = await takeCapture(target, AbortSignal.any([controller.signal, AbortSignal.timeout(16_000)]));
+        attached = await takeCapture(source, AbortSignal.any([controller.signal, AbortSignal.timeout(16_000)]));
         if (controller.signal.aborted || owner.isDestroyed() || !owner.isVisible() || settings !== turnSettings) return false;
         rememberCapture(attached);
       } catch {
@@ -655,8 +658,8 @@ function start(): void {
         notify();
       }
     }
-    if (provider === "demo" && (screenFrame || wantsFlow)) {
-      error = wantsFlow ? "Choose Frontier or a local model to draw a flowchart." :
+    if (provider === "demo" && (screenFrame || drawingIntent)) {
+      error = drawingIntent ? "Choose Frontier or a local model to draw on the desktop." :
         "Choose Frontier or a local vision model to ask about your screenshot. The offline demo uses sample lessons.";
       notify();
       return false;
@@ -700,41 +703,82 @@ function start(): void {
     const narrate = !!hotkey || turnSettings.speak || /\b(?:out loud|aloud|with voice)\b/i.test(question);
     if (narrate) warmSpeech(signal);
     let speech = Promise.resolve();
-    let drawing: Promise<void> | undefined;
+    let pendingDiagram: StudyDiagram | undefined;
+    let previousDiagram: StudyDiagram | undefined;
+    let finishPlayback!: () => void;
+    const playback = new Promise<void>(resolve => { finishPlayback = resolve; });
     let candidate: Mark | null = null;
-    function queueSpeech(text: string): void {
-      if (!narrate || !text.trim()) return;
-      speech = speech.then(async () => {
-        if (signal.aborted) return;
+    const display = frame?.bounds ? screen.getDisplayMatching(frame.bounds)
+      : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    if (drawingIntent || (screenFrame && isStudyRequest(question))) {
+      void overlay.prepare(display.workArea).catch(() => {});
+    }
+    const currentTurn = () => generation === controller && !signal.aborted;
+    async function present(text: string, diagram?: StudyDiagram): Promise<void> {
+      if (!currentTurn()) return;
+      let drawing: Promise<void> | undefined;
+      const start = (durationMs?: number) => {
+        if (!diagram || drawing || !currentTurn()) return;
+        if (owner?.isFocused()) owner.blur();
+        const current = () => currentTurn() && (!frame || capture === frame);
+        drawing = overlay.illustrate(display.workArea, { x: .04, y: .08, width: .92, height: .86 },
+          diagram, turnSettings.reducedMotion, current, narrate ? playback : undefined,
+          { startedAt: Date.now(), durationMs: durationMs ?? (narrate && text ? Math.max(900, text.split(/\s+/).length * 360) : undefined),
+            previousDiagram })
+          .catch(() => { if (currentTurn()) error = "Omni could not open the desktop canvas."; });
+        previousDiagram = diagram;
+      };
+      if (narrate && text.trim()) {
         status = "speaking";
         notify();
-        await speak(text, signal);
-      }).catch(() => {
-        if (!signal.aborted) error = "Windows speech playback was unavailable.";
+        try { await speak(text, signal, false, diagram ? start : undefined); }
+        catch { if (currentTurn()) error = "Windows speech playback was unavailable."; }
+      }
+      start();
+      await drawing;
+    }
+    const queuedLines: string[] = [];
+    let speaking = false;
+    function queueSpeech(text: string): void {
+      const diagram = pendingDiagram;
+      pendingDiagram = undefined;
+      queuedLines.push(text);
+      if (narrate && speaking && queuedLines.length === 1) prepareSpeech(text, signal);
+      speech = speech.then(async () => {
+        queuedLines.shift();
+        if (!currentTurn()) return;
+        speaking = true;
+        const active = present(text, diagram);
+        if (narrate && queuedLines[0]) prepareSpeech(queuedLines[0], signal);
+        try { await active; }
+        finally { speaking = false; }
       });
     }
-    function emit(text: string): void {
+    function append(text: string): void {
       signal.throwIfAborted();
       if (draft.length + text.length > 30_000) throw Error("The response exceeded the session size limit.");
       if (status === "thinking") { status = "responding"; notify(); }
       draft += text;
       broadcast("tutor:token", { text });
+    }
+    function emit(text: string): void {
+      append(text);
       if (narrate) narration.push(text).forEach(queueSpeech);
     }
 
     const proposals: { current: Mark | null } = { current: null };
-    const guide = !wantsFlow && provider === "chatgpt" && screenFrame && isStudyRequest(question) ? new StudyFeed() : undefined;
-    const flow = wantsFlow ? (diagram: FlowDiagram) => {
-      signal.throwIfAborted();
-      if (owner?.isFocused()) owner.blur();
-      const display = frame?.bounds ? screen.getDisplayMatching(frame.bounds)
-        : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-      drawing = overlay.illustrate(display.workArea, { x: .04, y: .08, width: .92, height: .86 },
-        diagram, turnSettings.reducedMotion, () => !signal.aborted && generation === controller)
-        .catch(() => { if (!signal.aborted) error = "Omni could not open the on-screen flowchart."; });
+    const guide = !drawingIntent && provider === "chatgpt" && screenFrame && isStudyRequest(question) ? new StudyFeed() : undefined;
+    const desktopDrawing: DrawingTurn | undefined = drawingIntent ? {
+      ...drawingIntent,
+      show: diagram => { pendingDiagram = diagram; },
+      step: (diagram, line) => {
+        append((draft ? " " : "") + line);
+        pendingDiagram = diagram ?? undefined;
+        queueSpeech(narrationText(line));
+      },
     } : undefined;
     const turn = { model: settings.model, messages: exchange,
-      image: frame?.jpeg, frame: frameForMarks ?? undefined, signal, emit, flow,
+      image: frame?.jpeg, frame: frameForMarks ?? undefined, signal, emit, drawing: desktopDrawing,
       mark: (input: unknown) => {
         const accepted = validateAnnotation(input, frameForMarks);
         if (!accepted) return;
@@ -745,7 +789,7 @@ function start(): void {
     try {
       if (provider === "demo") await streamDemo(turn);
       else if (provider === "chatgpt" && cloudQuestion) {
-        const streaming = chatgpt.stream({ model: turnSettings.chatgptModel, question: cloudQuestion, signal, emit, flow,
+        const streaming = chatgpt.stream({ model: turnSettings.chatgptModel, question: cloudQuestion, signal, emit, drawing: desktopDrawing,
           ...(screenFrame ? { screen: { jpeg: screenFrame.jpeg, size: screenFrame.size,
             onStudyStep: guide ? step => guide.push(step) : undefined, propose: value => {
             proposals.current = validateAnnotation({ ...object(value), frameId: screenFrame.id },
@@ -782,15 +826,11 @@ function start(): void {
             ? validateAnnotation({ ...object(step.mark), frameId: screenFrame.id }, screenFrame, screenFrame.capturedAt)
             : null;
           notify();
-          if ((mark || step.diagram) && capture === screenFrame) {
+          if (mark && capture === screenFrame) {
             if (owner?.isFocused()) owner.blur();
-            await drawHotkeyMark(screenFrame, mark, signal, false, step.diagram);
+            await drawHotkeyMark(screenFrame, mark, signal, false, narrate ? playback : undefined);
           }
-          if (narrate && !signal.aborted) {
-            await speak(narrationText(step.narration), signal, true).catch(() => {
-              if (!signal.aborted) error = "Windows speech playback was unavailable.";
-            });
-          }
+          await present(narrationText(step.narration), !mark && capture === screenFrame ? step.diagram : undefined);
           status = "responding";
           notify();
         }, waitForNext);
@@ -806,16 +846,21 @@ function start(): void {
       if (candidate && screenFrame && capture === screenFrame && !signal.aborted) {
         mark = candidate;
         notify();
-        await drawHotkeyMark(screenFrame, candidate, signal);
+        await drawHotkeyMark(screenFrame, candidate, signal, false, narrate ? playback : undefined);
       }
-      await Promise.all([speech, drawing]);
+      if (pendingDiagram) queueSpeech("");
+      await speech;
     } catch (err) {
+      if (!signal.aborted) {
+        error = err instanceof Error ? err.message : "The tutor could not respond.";
+        controller.abort();
+      }
       if (signal.reason === "timeout") error = "The response timed out. Try a smaller model or question.";
-      else if (!signal.aborted) error = err instanceof Error ? err.message : "The tutor could not respond.";
     } finally {
       clearTimeout(timeout);
+      finishPlayback();
       closeSpeech(signal);
-      if (studyProgress && signal.aborted) overlay.clearMark();
+      if (signal.aborted) overlay.clearMark();
       studyProgress = undefined;
       advanceStudy = undefined;
       if (draft.trim()) current.messages.push({ role: "assistant", content: draft });
@@ -825,6 +870,11 @@ function start(): void {
       if (hotkeyTurn === hotkey) hotkeyTurn = undefined;
       persist();
       notify();
+      if (interruptedBy) {
+        const foreground = interruptedBy;
+        interruptedBy = undefined;
+        void startHotkey(foreground);
+      }
     }
   });
 

@@ -233,7 +233,7 @@ function apply(next) {
   setOptions($('display-select'), next.displays.map(d => ({ value: String(d.id), label: d.label })));
   for (const id of ['provider', 'route', 'theme']) set(id, 'value', settings[id]);
   for (const id of ['speak', 'remember', 'reducedMotion', 'cloudConsent', 'backgroundConsent']) set(id, 'checked', settings[id]);
-  text($('settings-hotkey'), next.shortcutAvailable ? 'Hold Ctrl + Shift + Space' : 'Shortcut unavailable');
+  text($('settings-hotkey'), next.shortcutAvailable ? 'Hold Ctrl + Left Alt' : 'Shortcut unavailable');
   text($('voice-engine'), next.whisperAvailable ? 'Whisper Tiny · English, on device' : 'Windows speech · on device');
   modelOptions();
 

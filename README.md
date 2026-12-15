@@ -1,6 +1,6 @@
 # Omni Tutor
 
-Omni Tutor is a Windows learning companion for electrical engineering and computer science. Click the top-center blue slit to type a question, or hold **Ctrl + Shift + Space** over a study window to capture it and ask out loud. Answers appear in the companion. Open **Dashboard** for settings and sessions.
+Omni Tutor is a Windows learning companion for electrical engineering and computer science. Click the top-center blue slit to type a question, or hold **Ctrl + Left Alt** in a study window to capture it and ask out loud. Answers appear in the companion. Open **Dashboard** for settings and sessions.
 
 [Windows downloads](https://github.com/AkshathCodes/Omni-Tutor/releases)
 
@@ -14,7 +14,7 @@ The integration signs in with ChatGPT OAuth without a Platform API key. Model an
 
 ## Ask about the active window
 
-1. Hold **Ctrl + Shift + Space** over your study window and speak. The blue cursor shows when Omni is listening. Release to hear the answer without opening the companion. Enable automatic Frontier sending once in Settings to send the selected screenshot with each Frontier question.
+1. Focus your study window, hold **Ctrl + Left Alt**, and speak when the blue cursor shows Omni is listening. Release either key to hear the answer without opening the companion. Enable automatic Frontier sending once in Settings to send the selected screenshot with each Frontier question.
 2. Try **Circle Run** or **Point to Save As**. Omni can mark a unique accessible label on the captured window locally. Choose a vision-capable model for broader questions about the screenshot.
 3. Keep the study window visible. Omni draws a temporary mark when it verifies that the drawing area still matches the captured page.
 

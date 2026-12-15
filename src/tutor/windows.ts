@@ -17,48 +17,45 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 public static class TutorHotkey {
-  [StructLayout(LayoutKind.Sequential)]
-  private struct Message {
-    public IntPtr Window;
-    public uint Id;
-    public UIntPtr WParam;
-    public IntPtr LParam;
-    public uint Time;
-    public int X, Y;
-    public uint Private;
-  }
-  [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint key);
-  [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
-  [DllImport("user32.dll")] private static extern bool PeekMessage(out Message msg, IntPtr hwnd, uint min, uint max, uint remove);
   [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
   [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+  private const int Ctrl = 0x11, LeftCtrl = 0xA2, RightCtrl = 0xA3, LeftAlt = 0xA4;
+  private static bool Pressed(int key) { return GetAsyncKeyState(key) < 0; }
+  private static bool AnotherKeyIsDown() {
+    if (Pressed(0x10)) return true; // Shift
+    for (int key = 0x20; key <= 0xFE; key++) {
+      if (key != LeftCtrl && key != RightCtrl && key != LeftAlt && Pressed(key)) return true;
+    }
+    return false;
+  }
   public static void Watch(int parentId) {
     using (var parent = Process.GetProcessById(parentId)) {
-      const uint WM_HOTKEY = 0x0312;
-      const uint Space = 0x20;
-      const uint ControlShiftNoRepeat = 0x4006;
-      if (!RegisterHotKey(IntPtr.Zero, 1, ControlShiftNoRepeat, Space)) return;
-      try {
-        Console.WriteLine("ready");
-        bool held = false;
-        while (!parent.HasExited) {
-          Message msg;
-          if (PeekMessage(out msg, IntPtr.Zero, WM_HOTKEY, WM_HOTKEY, 1) && !held) {
+      Console.WriteLine("ready");
+      var hold = new Stopwatch();
+      bool held = false, blocked = true;
+      while (!parent.HasExited) {
+        // Left Alt avoids the synthetic Ctrl + Right Alt chord used for AltGr.
+        if (!Pressed(Ctrl) || !Pressed(LeftAlt)) {
+          blocked = false;
+          hold.Reset();
+          if (held) {
+            held = false;
+            Console.WriteLine("up");
+          }
+        } else if (!held && !blocked) {
+          if (AnotherKeyIsDown()) blocked = true;
+          else if (!hold.IsRunning) hold.Start();
+          else if (hold.ElapsedMilliseconds >= 220) {
             held = true;
             IntPtr window = GetForegroundWindow();
             uint owner;
             GetWindowThreadProcessId(window, out owner);
             if (owner != 0) Console.WriteLine("down " + window.ToInt64() + " " + owner);
           }
-          if (held && (GetAsyncKeyState(0x20) >= 0 || GetAsyncKeyState(0x10) >= 0 ||
-                       GetAsyncKeyState(0x11) >= 0)) {
-            held = false;
-            Console.WriteLine("up");
-          }
-          Thread.Sleep(held ? 15 : 25);
         }
-      } finally { UnregisterHotKey(IntPtr.Zero, 1); }
+        Thread.Sleep(20);
+      }
     }
   }
 }
@@ -112,6 +109,7 @@ public static class TutorWindow {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
   [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h, out uint affinity);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out Rect r, int s);
 }
@@ -124,6 +122,9 @@ function Get-Target([IntPtr]$Handle) {
   if (!$owner -or ![TutorWindow]::IsWindowVisible($Handle) -or [TutorWindow]::IsIconic($Handle) -or
       [TutorWindow]::DwmGetWindowAttribute($Handle, 9, [ref]$rect, 16) -ne 0 -or
       $rect.Right -le $rect.Left -or $rect.Bottom -le $rect.Top) { return }
+  $class = [Text.StringBuilder]::new(256)
+  [void][TutorWindow]::GetClassName($Handle, $class, $class.Capacity)
+  if ($class.ToString() -in @('Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Progman', 'WorkerW')) { return }
   [pscustomobject]@{ handle = $Handle.ToInt64().ToString(); owner = $owner; physical = @{
     x = $rect.Left; y = $rect.Top; width = ($rect.Right - $rect.Left); height = ($rect.Bottom - $rect.Top)
   } }
@@ -286,8 +287,12 @@ try {
     }
     $ssml = '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="' + $culture + '">' +
       ($phrases -join '<break time="220ms"/>') + '</speak>'
+    [Console]::WriteLine("playing")
     $synth.SpeakSsml($ssml)
-  } else { $synth.Speak($text) }
+  } else {
+    [Console]::WriteLine("playing")
+    $synth.Speak($text)
+  }
 } finally { $synth.Dispose() }
 `;
 
@@ -305,7 +310,7 @@ try {
 } finally { $speech.Dispose(); $audio.Dispose() }
 `;
 
-function runScript(script: string, input: string, signal: AbortSignal, timeout: number): Promise<string> {
+function runScript(script: string, input: string, signal: AbortSignal, timeout: number, onStart?: (durationMs?: number) => void): Promise<string> {
   signal.throwIfAborted();
   if (process.platform !== "win32") return Promise.reject(Error("This feature requires Windows."));
   return new Promise((resolve, reject) => {
@@ -314,6 +319,12 @@ function runScript(script: string, input: string, signal: AbortSignal, timeout: 
       { signal, timeout, windowsHide: true, maxBuffer: 4_000_000 },
       (error, stdout, stderr) => error ? reject(Object.assign(error, { stderr })) : resolve(stdout.trim()));
     child.stdin?.on("error", () => {});
+    if (onStart && child.stdout) createInterface({ input: child.stdout }).once("line", line => {
+      if (line.startsWith("playing") && !signal.aborted) {
+        const duration = /^playing ([\d.]+)$/.exec(line);
+        onStart(duration ? Number(duration[1]) : undefined);
+      }
+    });
     child.stdin?.end(input + "\n", "utf8");
   });
 }
@@ -424,22 +435,52 @@ export async function resolveWindowAnchor(target: WindowIdentity, label: string,
   return { bounds, region: result.labelBounds };
 }
 
-const kokoroWorker = String.raw`import io, json, sys, winsound, soundfile
+const kokoroWorker = String.raw`import io, json, queue, sys, threading, winsound, soundfile
 from kokoro_onnx import Kokoro
 voice = Kokoro(sys.argv[1], sys.argv[2])
+ready = {}
+playback = queue.Queue(maxsize=1)
+
+def play_audio():
+    while True:
+        key, audio, duration = playback.get()
+        try:
+            print("playing " + key + " " + str(duration), flush=True)
+            winsound.PlaySound(audio, winsound.SND_MEMORY)
+            print("played " + key, flush=True)
+        except Exception:
+            print("failed " + key, flush=True)
+
+threading.Thread(target=play_audio, daemon=True).start()
 for line in sys.stdin.buffer:
     request = json.loads(line)
-    samples, rate = voice.create(request["text"], voice="af_heart", speed=request["speed"], lang="en-us")
-    with io.BytesIO() as buffer:
-        soundfile.write(buffer, samples, rate, format="WAV", subtype="PCM_16")
-        winsound.PlaySound(buffer.getvalue(), winsound.SND_MEMORY)
-    print("played", flush=True)`;
+    key = request["id"]
+    if request["type"] == "discard":
+        ready.pop(key, None)
+    elif request["type"] == "prepare":
+        try:
+            samples, rate = voice.create(request["text"], voice="af_heart", speed=request["speed"], lang="en-us")
+            with io.BytesIO() as buffer:
+                soundfile.write(buffer, samples, rate, format="WAV", subtype="PCM_16")
+                ready[key] = (buffer.getvalue(), samples.size * 1000 / rate)
+        except Exception:
+            ready.pop(key, None)
+    elif request["type"] == "play":
+        item = ready.pop(key, None)
+        if item:
+            playback.put((key, *item))
+        else:
+            print("failed " + key, flush=True)`;
 
-type VoiceWorker = { play: (text: string, slow: boolean) => Promise<void>; close: () => void };
-const voiceWorkers = new WeakMap<AbortSignal, VoiceWorker>();
+type SpeechItem = { id: string; text: string; slow: boolean; signal: AbortSignal; start?: (durationMs?: number) => void };
+type VoiceWorker = { prepare: (text: string, slow: boolean, signal: AbortSignal) => void; play: (text: string, slow: boolean, signal: AbortSignal, onStart?: (durationMs?: number) => void) => Promise<void>; discard: (signal: AbortSignal) => void; close: () => void };
+let voiceWorker: VoiceWorker | undefined;
+let voiceWorkerIdle: NodeJS.Timeout | undefined;
+const preparedSpeech: SpeechItem[] = [];
+const voiceWorkerIdleMs = 30_000;
 
 export function warmSpeech(signal: AbortSignal): void {
-  if (signal.aborted || voiceWorkers.has(signal) || !process.env.LOCALAPPDATA) return;
+  if (signal.aborted || voiceWorker || !process.env.LOCALAPPDATA) return;
   const directory = path.join(process.env.LOCALAPPDATA, "Omni Tutor", "voice", "kokoro");
   const python = path.join(directory, "env", "Scripts", "python.exe");
   const model = path.join(directory, "kokoro-v1.0.onnx");
@@ -447,56 +488,118 @@ export function warmSpeech(signal: AbortSignal): void {
   if (![python, model, voices].every(file => existsSync(file))) return;
 
   const child = spawn(python, ["-I", "-u", "-c", kokoroWorker, model, voices],
-    { windowsHide: true, signal, stdio: ["pipe", "pipe", "ignore"] });
+    { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
   const replies = createInterface({ input: child.stdout });
   let closed = false;
-  let pending: ((error?: Error) => void) | undefined;
+  let pending: { item: SpeechItem; finish: (error?: Error) => void } | undefined;
   const close = () => {
     if (closed) return;
     closed = true;
-    pending?.(Error("Kokoro playback failed."));
+    pending?.finish(Error("Kokoro playback failed."));
     replies.close();
     child.kill();
+    preparedSpeech.splice(0, preparedSpeech.length);
+    if (voiceWorker?.close === close) voiceWorker = undefined;
   };
   child.once("error", close);
   child.once("exit", close);
   child.stdin.on("error", close);
-  replies.on("line", line => { if (line === "played") pending?.(); });
-  voiceWorkers.set(signal, { close, play: (text, slow) => new Promise<void>((resolve, reject) => {
+  replies.on("line", line => {
+    const fields = line.split(" ");
+    if (fields[0] === "playing" && pending?.item.id === fields[1]) {
+      const duration = Number(fields[2]);
+      pending.item.start?.(Number.isFinite(duration) ? duration : undefined);
+    }
+    if (fields[0] === "played" && pending?.item.id === fields[1]) pending.finish();
+    if (fields[0] === "failed") {
+      const prepared = preparedSpeech.findIndex(item => item.id === fields[1]);
+      if (prepared !== -1) preparedSpeech.splice(prepared, 1);
+      if (pending?.item.id === fields[1]) pending.finish(Error("Kokoro synthesis failed."));
+    }
+  });
+  const makeItem = (text: string, slow: boolean, signal: AbortSignal, start?: (durationMs?: number) => void): SpeechItem => ({
+    id: randomUUID(), text: text.trim(), slow, signal, start,
+  });
+  const enqueue = (item: SpeechItem) => {
+    if (closed) return;
+    // The active clip is owned by pending. Only lookahead belongs in preparedSpeech.
+    child.stdin.write(JSON.stringify({ type: "prepare", id: item.id, text: item.text, speed: item.slow ? 0.95 : 1.05 }) + "\n", "utf8");
+  };
+  voiceWorker = { close, prepare: (text, slow, signal) => {
+    if (closed || signal.aborted || preparedSpeech.length >= 1) return;
+    if (voiceWorkerIdle) clearTimeout(voiceWorkerIdle);
+    voiceWorkerIdle = undefined;
+    const item = makeItem(text, slow, signal);
+    preparedSpeech.push(item);
+    enqueue(item);
+  }, discard: signal => {
+    for (let index = preparedSpeech.length - 1; index >= 0; index--) {
+      const item = preparedSpeech[index];
+      if (item.signal === signal) {
+        child.stdin.write(JSON.stringify({ type: "discard", id: item.id }) + "\n", "utf8");
+        preparedSpeech.splice(index, 1);
+      }
+    }
+  }, play: (text, slow, signal, onStart) => new Promise<void>((resolve, reject) => {
     if (closed || pending) { reject(Error("Kokoro playback is unavailable.")); return; }
+    if (signal.aborted) { reject(signal.reason); return; }
+    if (voiceWorkerIdle) clearTimeout(voiceWorkerIdle);
+    voiceWorkerIdle = undefined;
+    const item = preparedSpeech.find(candidate => candidate.text === text.trim() && candidate.slow === slow && candidate.signal === signal)
+      ?? makeItem(text, slow, signal, onStart);
+    item.start = onStart;
+    const preparedIndex = preparedSpeech.indexOf(item);
+    if (preparedIndex === -1) enqueue(item);
+    else preparedSpeech.splice(preparedIndex, 1);
     const timeout = setTimeout(close, 45_000);
-    pending = error => {
+    const abort = () => close();
+    signal.addEventListener("abort", abort, { once: true });
+    pending = { item, finish: error => {
       clearTimeout(timeout);
+      signal.removeEventListener("abort", abort);
       pending = undefined;
       if (error) reject(error);
       else resolve();
-    };
-    child.stdin.write(JSON.stringify({ text, speed: slow ? 0.95 : 1.05 }) + "\n", "utf8");
-  }) });
+    } };
+    child.stdin.write(JSON.stringify({ type: "play", id: item.id }) + "\n", "utf8");
+  }) };
+}
+
+export function prepareSpeech(text: string, signal: AbortSignal, slow = false): void {
+  if (signal.aborted || !text.trim()) return;
+  warmSpeech(signal);
+  voiceWorker?.prepare(text, slow, signal);
 }
 
 export function closeSpeech(signal: AbortSignal): void {
-  voiceWorkers.get(signal)?.close();
-  voiceWorkers.delete(signal);
+  if (voiceWorkerIdle) clearTimeout(voiceWorkerIdle);
+  voiceWorkerIdle = undefined;
+  if (signal.aborted) voiceWorker?.close();
+  else if (voiceWorker) {
+    voiceWorker.discard(signal);
+    voiceWorkerIdle = setTimeout(() => {
+      voiceWorkerIdle = undefined;
+      voiceWorker?.close();
+    }, voiceWorkerIdleMs);
+  }
 }
 
-export async function speak(text: string, signal: AbortSignal, slow = false): Promise<void> {
+export async function speak(text: string, signal: AbortSignal, slow = false, onStart?: (durationMs?: number) => void): Promise<void> {
   signal.throwIfAborted();
-  const temporary = !voiceWorkers.has(signal);
-  if (temporary) warmSpeech(signal);
+  warmSpeech(signal);
   try {
-    const worker = voiceWorkers.get(signal);
+    const worker = voiceWorker;
     if (worker) {
       try {
-        await worker.play(text.trim(), slow);
+        await worker.play(text.trim(), slow, signal, onStart);
         return;
       } catch {
         signal.throwIfAborted();
       }
     }
-    await runScript(speakScript, (slow ? "guided" : "plain") + "\n" + text, signal, 45_000);
+    await runScript(speakScript, (slow ? "guided" : "plain") + "\n" + text, signal, 45_000, onStart);
   } finally {
-    if (temporary) closeSpeech(signal);
+    if (!preparedSpeech.length) closeSpeech(signal);
   }
 }
 

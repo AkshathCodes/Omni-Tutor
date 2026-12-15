@@ -18,13 +18,50 @@ test('voice skips Markdown and fenced diagrams while retaining spoken math', () 
 });
 
 test('a request to draw a flowchart selects a bounded desktop visual', () => {
-  const { isFlowRequest, readFlowAnswer } = require('../dist/tutor/study');
-  assert.equal(isFlowRequest('Could you visually draw out a flow chart for this?'), true);
-  assert.equal(isFlowRequest('What is a flowchart?'), false);
-  assert.equal(isFlowRequest('Give me a flowchart in Mermaid'), false);
+  const { drawingRequest, readDrawingAnswer } = require('../dist/tutor/study');
+  assert.deepEqual(drawingRequest('Could you visually draw out a flow chart for this?'), { kind: 'flow', useScreen: true });
+  assert.equal(drawingRequest('What is a flowchart?'), null);
+  assert.equal(drawingRequest('Give me a flowchart in Mermaid'), null);
   const diagram = { kind: 'flow', title: 'Loop', labels: ['Read', 'Check', 'Repeat'] };
-  assert.deepEqual(readFlowAnswer({ answer: 'Start by reading a value.', diagram }).diagram, diagram);
-  assert.throws(() => readFlowAnswer({ answer: 'Start here.', diagram: { ...diagram, labels: ['One'] } }), /flowchart/i);
+  const request = { kind: 'flow', useScreen: false };
+  assert.deepEqual(readDrawingAnswer({ answer: 'Start by reading a value.', diagram }, request).diagram, diagram);
+  assert.throws(() => readDrawingAnswer({ answer: 'Start here.', diagram: { ...diagram, labels: ['One'] } }, request), /drawing/i);
+});
+
+test('desktop drawing distinguishes screen grounding from screen placement', () => {
+  const { drawingRequest, readDrawingAnswer } = require('../dist/tutor/study');
+  assert.deepEqual(drawingRequest("Draw a flowchart of what's happening on my screen"), { kind: 'flow', useScreen: true });
+  assert.deepEqual(drawingRequest('Draw out the process you see here'), { kind: 'flow', useScreen: true });
+  assert.deepEqual(drawingRequest('Draw a flowchart of binary search on my screen'), { kind: 'flow', useScreen: false });
+  assert.deepEqual(drawingRequest("Draw what's happening during electrolysis on my screen"), { kind: 'sketch', useScreen: false });
+  assert.deepEqual(drawingRequest('Sketch what I am looking at'), { kind: 'sketch', useScreen: true });
+  assert.deepEqual(drawingRequest('Sketch what’s on my screen'), { kind: 'sketch', useScreen: true });
+  assert.deepEqual(drawingRequest('Draw a diagram of this code on my screen'), { kind: 'sketch', useScreen: true });
+  assert.deepEqual(drawingRequest('Create a visual of this on my screen'), { kind: 'sketch', useScreen: true });
+  assert.equal(drawingRequest('What is a flowchart?'), null);
+  const diagram = { kind: 'sketch', title: 'Visible editor', items: [
+    { shape: 'text', color: 'blue', x: .2, y: .4, toX: 0, toY: 0, text: 'Editor' },
+  ] };
+  const flow = { kind: 'flow', useScreen: true };
+  assert.deepEqual(readDrawingAnswer({ answer: 'The editor is open.', diagram }, { kind: 'sketch', useScreen: true }).diagram, diagram);
+  assert.deepEqual(readDrawingAnswer({ answer: 'The screenshot is too blurry.', diagram: null }, flow),
+    { answer: 'The screenshot is too blurry.', diagram: null });
+  assert.throws(() => readDrawingAnswer({ answer: 'Here it is.', diagram }, flow), /drawing/i);
+});
+
+test('spoken drawing requests reach the canvas despite transcription variations', () => {
+  const { drawingRequest, drawingSchema, readDrawingAnswer } = require('../dist/tutor/study');
+  const flow = { kind: 'flow', useScreen: true };
+  assert.deepEqual(drawingRequest("Hey, I'm the Drawflow Chart of what you see on my screen and explain how it works."), flow);
+  assert.deepEqual(drawingRequest('Creative Flow Chart and explain how this works and let me know.'), flow);
+  assert.deepEqual(drawingRequest("Hey, I'm the creative visual of what you see here. Draw some stuff out. Creative flow chart of what I should do."), flow);
+  assert.deepEqual(drawingRequest("Can you explain what's going on my screen? Explain atmospheric pressure and show me some visuals."),
+    { kind: 'sketch', useScreen: true });
+  assert.equal(drawingRequest('Explain the flowchart on my screen.'), null);
+  const standalone = { kind: 'flow', useScreen: false };
+  assert.deepEqual(drawingRequest("Hey, I'm the draw flowchart of how a while loop works."), standalone);
+  assert.equal(drawingSchema(standalone).properties.diagram.type, 'object');
+  assert.throws(() => readDrawingAnswer({ diagram: null, answer: 'A while loop repeats.' }, standalone), /drawing/i);
 });
 
 const frame = { id: 'lesson-1', capturedAt: 1000, size: { width: 800, height: 600 } };
@@ -179,7 +216,8 @@ test('Ollama delivers a flowchart as validated data and leaves JSON out of the a
   let generations = 0;
   await streamOllama({
     model: 'qwen3.5:4b', messages: [{ role: 'user', content: 'Draw a flowchart of a loop' }],
-    signal: new AbortController().signal, emit: text => events.push(text), flow: visual => events.push(visual),
+    signal: new AbortController().signal, emit: text => events.push(text),
+    drawing: { kind: 'flow', useScreen: false, show: visual => events.push(visual) },
   }, withLocal(async (_url, options) => {
     generations++;
     const request = JSON.parse(options.body);
@@ -190,6 +228,31 @@ test('Ollama delivers a flowchart as validated data and leaves JSON out of the a
   }));
   assert.equal(generations, 1);
   assert.deepEqual(events, [diagram, 'Check the input.']);
+});
+
+test('Ollama streams partial cumulative drawing steps once and does not emit legacy answer text', async () => {
+  const first = { diagram: { kind: 'flow', title: 'Loop', labels: ['Read', 'Check'] }, narration: 'Read the value.' };
+  const second = { diagram: { ...first.diagram, labels: ['Read', 'Check', 'Repeat'] }, narration: 'Repeat if needed.' };
+  const response = JSON.stringify({ steps: [first, second] });
+  const split = response.indexOf(',{"diagram"') + 1;
+  const events = [];
+  await streamOllama({
+    model: 'qwen3.5:4b', messages: [{ role: 'user', content: 'Draw a flowchart of a loop' }],
+    signal: new AbortController().signal, emit: value => events.push(['answer', value]),
+    drawing: { kind: 'flow', useScreen: false, show: value => events.push(['legacy', value]),
+      step: (diagram, narration) => events.push([diagram, narration]) },
+  }, withLocal(async (_url, options) => {
+    const request = JSON.parse(options.body);
+    assert.deepEqual(request.format.required, ['steps']);
+    assert.match(request.messages[0].content, /complete cumulative diagram/);
+    assert.equal(request.options.num_predict, 900);
+    return ndjson([
+      JSON.stringify({ message: { content: response.slice(0, split) }, done: false }) + '\n',
+      JSON.stringify({ message: { content: response.slice(split) }, done: false }) + '\n',
+      '{"done":true}',
+    ]);
+  }));
+  assert.deepEqual(events, [[first.diagram, first.narration], [second.diagram, second.narration]]);
 });
 
 test('Ollama streams split UTF-8 lines and attaches only the selected image', async () => {

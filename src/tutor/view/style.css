@@ -62,7 +62,7 @@ h2 { font-size: 21px; font-weight: 640; letter-spacing: -.028em; margin-top: 2px
 #preview-mark { position: absolute; border: 2px solid #6253c3; background: #8572f21b; box-shadow: 0 0 0 3px #f9f6ffab; pointer-events: none; }
 #preview-mark.circle { border-radius: 50%; }
 #preview-mark.underline { border-width: 0 0 3px; }
-#preview-label { position: absolute; top: calc(100% + 5px); left: 0; padding: 4px 7px; border-radius: 4px; color: #fff; background: #443694; font-size: 11px; max-width: 158px; width: max-content; box-shadow: 0 2px 8px #1114; }
+#preview-label { position: absolute; top: calc(100% + 5px); left: 0; padding: 4px 7px; border-radius: 4px; color: #fff; background: #443694; font: 11px "Comic Sans MS", cursive; max-width: 158px; width: max-content; box-shadow: 0 2px 8px #1114; }
 .material-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-height: 33px; color: var(--secondary); font-size: 12px; }
 .material-foot span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .examples { margin-top: 15px; border-top: 1px solid var(--line); padding-top: 13px; display: grid; gap: 4px; }

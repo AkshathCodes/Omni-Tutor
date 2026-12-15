@@ -2,6 +2,7 @@ html,body { margin: 0; overflow: hidden; background: transparent; }
 [hidden] { display: none !important; }
 #buddy, #mark { position: absolute; left: 0; top: 0; pointer-events: none; }
 #buddy { z-index: 1; width: 33px; height: 33px; transition: transform 86ms cubic-bezier(.2,.65,.4,1); }
+#buddy[data-state="drawing"] { transition: none; }
 .buddy-pointer {
   position: relative;
   display: block;
@@ -42,14 +43,15 @@ html,body { margin: 0; overflow: hidden; background: transparent; }
   font: 600 12px "Segoe UI", sans-serif;
 }
 #buddy.quiet, #buddy.quiet .buddy-pointer { animation: none; transition: none; }
+#buddy[data-state="drawing"] { transition: transform 12ms linear; }
 #mark { box-sizing: border-box; border: 3px solid #9bf6e0; border-radius: 7px; background: #9bf6e014; box-shadow: 0 0 0 2px #192c41a6, 0 0 18px #93f9df4d; animation: show 140ms ease-out; }
 #mark.circle { border-radius: 50%; }
 #mark.underline { border-width: 0 0 4px; background: transparent; box-shadow: none; }
 #mark.pointer, #mark.arrow { border: 0; background: none; box-shadow: none; }
 #mark.arrow::before { content: '➤'; display: block; color: #a6ffe6; text-shadow: 0 1px 6px #000; font: 28px "Segoe UI Symbol", sans-serif; }
-#mark span { position: absolute; top: calc(100% + 5px); left: 0; width: max-content; max-width: 270px; background: #162b3c; color: #e5fff7; padding: 5px 9px; border-radius: 6px; font: 600 13px "Segoe UI", sans-serif; }
+#mark span { position: absolute; top: calc(100% + 5px); left: 0; width: max-content; max-width: 270px; background: #fff; color: #22324a; padding: 5px 9px; border-radius: 6px; font: 600 13px "Comic Sans MS", cursive; }
 #mark.quiet { animation: none; }
 @keyframes show { from { opacity: .1; } to { opacity: 1; } }
 @keyframes pulse { to { transform: scale(1.16); } }
 @media (prefers-reduced-motion: reduce) { #mark, #buddy, .buddy-pointer { animation: none !important; transition: none !important; } }
-#diagram { position: absolute; inset: 0 auto auto 0; pointer-events: none; border-radius: 14px; }
+#diagram { position: absolute; inset: 0 auto auto 0; pointer-events: none; border-radius: 10px; box-shadow: 0 5px 22px #101e3c40; }

@@ -15,156 +15,258 @@ window.overlay.onPosition(data => {
   buddy.classList.toggle('quiet', data.reducedMotion);
 });
 
+const paper = { width: 560, height: 320, ink: '#22324a', rule: '#dbe6f2' };
+const pen = { cyan: '#067c80', blue: '#225ac2', amber: '#a85b12', violet: '#7443a6', white: '#22324a' };
+const handwriting = '"Comic Sans MS", cursive';
+let drawingFrame;
+
 window.overlay.onDiagram(data => {
+  cancelAnimationFrame(drawingFrame);
   canvas.hidden = !data;
+  if (buddy.dataset.state === 'drawing') buddy.hidden = true;
   if (!data) return;
   const { diagram, x, y } = data;
   const width = Math.floor(Math.min(data.width, data.height * 1.75, 600));
   const height = Math.floor(width / 1.75);
-  const scale = devicePixelRatio;
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
+  if (width < 1 || height < 1) { canvas.hidden = true; return; }
+  canvas.width = Math.max(1, Math.round(width * devicePixelRatio));
+  canvas.height = Math.max(1, Math.round(height * devicePixelRatio));
   canvas.style.width = width + 'px';
   canvas.style.height = height + 'px';
-  position(canvas, x + data.width - width, y + data.height - height);
+  const left = x + data.width - width;
+  const top = y + data.height - height;
+  position(canvas, left, top);
   const captions = diagram.kind === 'sketch' ? diagram.items.map(item => item.text).filter(Boolean) : diagram.labels;
   canvas.setAttribute('aria-label', [diagram.title, ...captions].join('. '));
   const ctx = canvas.getContext('2d');
-  ctx.scale(canvas.width / 560, canvas.height / 320);
-  const background = ctx.createLinearGradient(0, 0, 535, 310);
-  background.addColorStop(0, '#192e3b');
-  background.addColorStop(1, '#091521');
-  ctx.fillStyle = background;
-  ctx.beginPath();
-  ctx.roundRect(1, 1, 558, 318, 20);
-  ctx.fill();
-  ctx.strokeStyle = '#567784';
-  ctx.stroke();
-  ctx.fillStyle = '#7be1db';
-  ctx.fillRect(28, 29, 20, 3);
-  ctx.fillStyle = '#f3fafc';
-  ctx.font = '600 24px system-ui';
-  ctx.fillText(diagram.title, 28, 65, 503);
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = 'rgba(173,218,229,.10)';
-  for (let row = 106; row <= 286; row += 18) {
+  ctx.scale(canvas.width / paper.width, canvas.height / paper.height);
+  ctx.lineCap = ctx.lineJoin = 'round';
+  const strokes = makeStrokes(ctx, diagram);
+  const prefix = matchingPrefix(data.previousDiagram, diagram);
+  const initialStrokes = prefix ? makeStrokes(ctx, prefix).length : 0;
+  const start = Number.isFinite(data.startedAt) ? data.startedAt : Date.now();
+  const animate = !data.reducedMotion && !quiet.matches;
+  const duration = Number.isFinite(data.durationMs) && data.durationMs > 0
+    ? data.durationMs
+    : Math.min(185, 2200 / strokes.length) * strokes.length;
+  const draw = () => {
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, paper.width, paper.height);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = paper.rule;
     ctx.beginPath();
-    ctx.moveTo(28, row);
-    ctx.lineTo(532, row);
+    for (let y = 90; y <= 300; y += 25) { ctx.moveTo(24, y); ctx.lineTo(536, y); }
     ctx.stroke();
-  }
-  if (diagram.kind === 'pressure-depth') drawPressure(ctx, diagram.labels);
-  else if (diagram.kind === 'sketch') drawSketch(ctx, diagram.items);
-  else drawFlow(ctx, diagram.labels);
-  if (!data.reducedMotion && !quiet.matches) {
-    canvas.animate({ opacity: [0, 1] }, { duration: 220, easing: 'ease-out' });
-  }
+    const progress = animate
+      ? initialStrokes + Math.max(0, Math.min(strokes.length - initialStrokes, (Date.now() - start) / duration * (strokes.length - initialStrokes)))
+      : strokes.length;
+    let tip;
+    for (let i = 0; i < progress; i++) tip = strokes[i](Math.min(1, progress - i));
+    if (progress < strokes.length) {
+      if (tip) {
+        buddy.dataset.state = 'drawing';
+        buddy.hidden = false;
+        position(buddy, left + tip[0] * width / paper.width - 3, top + tip[1] * height / paper.height - 1);
+      }
+      drawingFrame = requestAnimationFrame(draw);
+    } else if (buddy.dataset.state === 'drawing') buddy.hidden = true;
+  };
+  draw();
 });
 
-function drawSketch(ctx, items) {
-  const palette = { cyan: '#85e5da', blue: '#9dc4ff', amber: '#ffd290', violet: '#cbb7ff', white: '#e5f2f6' };
-  for (const item of items) {
-    const { shape, color, text } = item;
-    const x = 37 + item.x * 486;
-    const y = 93 + item.y * 192;
-    const toX = 37 + item.toX * 486;
-    const toY = 93 + item.toY * 192;
-    if (shape === 'arrow') {
-      arrow(ctx, x, y, toX, toY, palette[color]);
-      continue;
-    }
-    ctx.fillStyle = palette[color];
-    if (shape === 'text') {
-      ctx.font = '600 18px system-ui';
-      ctx.fillText(text, x, y, 532 - x);
-      continue;
-    }
-    ctx.strokeStyle = palette[color];
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    if (shape === 'box') ctx.roundRect(x, y, toX - x, toY - y, 6);
-    else if (shape === 'ellipse') ctx.ellipse((x + toX) / 2, (y + toY) / 2, (toX - x) / 2, (toY - y) / 2, 0, 0, Math.PI * 2);
-    else { ctx.moveTo(x, y); ctx.lineTo(toX, toY); }
-    if (shape !== 'line') {
-      ctx.globalAlpha = .17;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
-    ctx.stroke();
-  }
+function matchingPrefix(previous, diagram) {
+  if (!previous || previous.kind !== diagram.kind || previous.title !== diagram.title) return null;
+  const key = diagram.kind === 'sketch' ? 'items' : 'labels';
+  if (!Array.isArray(previous[key]) || !Array.isArray(diagram[key]) || previous[key].length > diagram[key].length) return null;
+  const isPrefix = previous[key].every((item, index) => JSON.stringify(item) === JSON.stringify(diagram[key][index]));
+  return isPrefix ? previous : null;
 }
 
-function drawPressure(ctx, labels) {
-  const water = ctx.createLinearGradient(116, 113, 335, 252);
-  water.addColorStop(0, '#183645');
-  water.addColorStop(1, '#2f949c');
-  ctx.fillStyle = water;
-  ctx.beginPath();
-  ctx.moveTo(116, 113);
-  ctx.lineTo(116, 251);
-  ctx.lineTo(386, 251);
-  ctx.closePath();
-  ctx.fill();
-  arrow(ctx, 116, 113, 386, 251, '#80ebe4');
-  arrow(ctx, 116, 113, 116, 256, '#a9c0cb');
-  arrow(ctx, 116, 251, 430, 251, '#a9c0cb');
-  ctx.font = '500 17px system-ui';
-  ctx.fillStyle = '#ddf2f7';
-  ctx.textAlign = 'right';
-  ctx.fillText(labels[0], 101, 182, 71);
-  ctx.textAlign = 'left';
-  ctx.fillText(labels[1], 116, 282, 240);
-  ctx.fillText(labels[2] ?? '', 293, 157, 220);
-  ctx.fillText(labels[3] ?? '', 293, 180, 220);
-}
-
-function drawFlow(ctx, labels) {
-  const left = 30;
-  const gap = 26;
-  const card = (500 - gap * (labels.length - 1)) / labels.length;
-  const colors = ['#9fe9e1', '#b3cbff', '#ffd69b', '#c6afff'];
-  for (const [index, label] of labels.entries()) {
-    const x = left + index * (card + gap);
-    if (index) arrow(ctx, x - gap + 5, 188, x - 4, 188, '#92aebd');
-    ctx.beginPath();
-    ctx.roundRect(x, 130, card, 116, 13);
-    ctx.fillStyle = '#203647';
-    ctx.fill();
-    ctx.strokeStyle = '#3e5f70';
-    ctx.stroke();
-    ctx.fillStyle = colors[index];
-    ctx.beginPath();
-    ctx.arc(x + 23, 155, 9, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#f3fafc';
-    ctx.font = '500 17px system-ui';
-    let line = '';
-    let y = 187;
-    for (const word of label.split(/\s+/)) {
-      const next = line ? line + ' ' + word : word;
-      if (line && ctx.measureText(next).width > card - 26) {
-        ctx.fillText(line, x + 13, y, card - 26);
-        y += 21;
-        line = word;
-      } else line = next;
+function makeStrokes(ctx, diagram) {
+  const strokes = [];
+  const stroke = (path, length, tip, color, fill = false) => {
+    strokes.push(progress => {
+      ctx.save();
+      if (fill && progress === 1) {
+        ctx.fillStyle = color;
+        ctx.globalAlpha = .10;
+        ctx.fill(path);
+        ctx.globalAlpha = 1;
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.8;
+      if (progress < 1) ctx.setLineDash([length * progress, length + 1]);
+      ctx.stroke(path);
+      ctx.restore();
+      return tip(progress);
+    });
+  };
+  const line = (x, y, toX, toY, color) => {
+    const path = new Path2D();
+    path.moveTo(x, y);
+    path.lineTo(toX, toY);
+    stroke(path, Math.hypot(toX - x, toY - y), p => [x + (toX - x) * p, y + (toY - y) * p], color);
+  };
+  const arrow = (x, y, toX, toY, color) => {
+    line(x, y, toX, toY, color);
+    const angle = Math.atan2(toY - y, toX - x);
+    const head = new Path2D();
+    const left = [toX - 9 * Math.cos(angle - .62), toY - 9 * Math.sin(angle - .62)];
+    const right = [toX - 9 * Math.cos(angle + .62), toY - 9 * Math.sin(angle + .62)];
+    head.moveTo(...left);
+    head.lineTo(toX, toY);
+    head.lineTo(...right);
+    stroke(head, 18, p => p < .5
+      ? left.map((n, i) => n + ([toX, toY][i] - n) * 2 * p)
+      : [toX, toY].map((n, i) => n + (right[i] - n) * (2 * p - 1)), color);
+  };
+  const shape = (x, y, w, h, color, ellipse = false) => {
+    const path = new Path2D();
+    if (ellipse) {
+      path.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+      const points = Array.from({ length: 1025 }, (_, i) => [
+        x + w * (1 + Math.cos(i / 1024 * Math.PI * 2)) / 2,
+        y + h * (1 + Math.sin(i / 1024 * Math.PI * 2)) / 2,
+      ]);
+      const lengths = [0];
+      for (let i = 1; i < points.length; i++) lengths.push(lengths[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+      const tip = p => {
+        const distance = p * lengths[lengths.length - 1];
+        let i = lengths.findIndex(length => length >= distance);
+        if (i < 1) i = 1;
+        const part = (distance - lengths[i - 1]) / (lengths[i] - lengths[i - 1] || 1);
+        return points[i - 1].map((value, axis) => value + (points[i][axis] - value) * part);
+      };
+      stroke(path, lengths[lengths.length - 1], tip, color, true);
+    } else {
+      const directionX = Math.sign(w) || 1;
+      const directionY = Math.sign(h) || 1;
+      const width = Math.abs(w);
+      const height = Math.abs(h);
+      const left = directionX > 0 ? x : x + w;
+      const top = directionY > 0 ? y : y + h;
+      const right = left + width;
+      const bottom = top + height;
+      const radius = Math.min(12, width / 2, height / 2);
+      path.moveTo(left + radius, top);
+      path.lineTo(right - radius, top);
+      path.arcTo(right, top, right, top + radius, radius);
+      path.lineTo(right, bottom - radius);
+      path.arcTo(right, bottom, right - radius, bottom, radius);
+      path.lineTo(left + radius, bottom);
+      path.arcTo(left, bottom, left, bottom - radius, radius);
+      path.lineTo(left, top + radius);
+      path.arcTo(left, top, left + radius, top, radius);
+      const segments = [
+        [left + radius, top, right - radius, top],
+        [right - radius, top, right, top + radius, Math.PI * radius / 2, right - radius, top + radius, -Math.PI / 2, 0],
+        [right, top + radius, right, bottom - radius],
+        [right, bottom - radius, right - radius, bottom, Math.PI * radius / 2, right - radius, bottom - radius, 0, Math.PI / 2],
+        [right - radius, bottom, left + radius, bottom],
+        [left + radius, bottom, left, bottom - radius, Math.PI * radius / 2, left + radius, bottom - radius, Math.PI / 2, Math.PI],
+        [left, bottom - radius, left, top + radius],
+        [left, top + radius, left + radius, top, Math.PI * radius / 2, left + radius, top + radius, Math.PI, Math.PI * 1.5],
+      ];
+      const lengths = segments.map(([x1, y1, x2, y2, arc = 0]) => Math.hypot(x2 - x1, y2 - y1) + arc);
+      const total = lengths.reduce((sum, length) => sum + length, 0);
+      stroke(path, total, p => {
+        let distance = p * total;
+        for (const [index, segment] of segments.entries()) {
+          const [x1, y1, x2, y2, arc = 0, cx, cy, startAngle, endAngle] = segment;
+          const lineLength = Math.hypot(x2 - x1, y2 - y1);
+          if (distance <= lengths[index]) {
+            if (arc && distance > lineLength) {
+              const angle = startAngle + (endAngle - startAngle) * (distance - lineLength) / arc;
+              return [cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)];
+            }
+            const part = Math.min(1, distance / (lineLength || 1));
+            return [x1 + (x2 - x1) * part, y1 + (y2 - y1) * part];
+          }
+          distance -= lengths[index];
+        }
+        return [left + radius, top];
+      }, color, true);
     }
-    ctx.fillText(line, x + 13, Math.min(y, 232), card - 26);
+  };
+  const label = (text, x, y, maxWidth, color = paper.ink, size = 17, weight = 600) => {
+    if (!text || maxWidth <= 0) return;
+    strokes.push(progress => {
+      ctx.save();
+      ctx.font = weight + ' ' + size + 'px ' + handwriting;
+      const width = Math.min(maxWidth, ctx.measureText(text).width);
+      ctx.beginPath();
+      ctx.rect(x, y - size * 1.25, Math.max(1, (width + 2) * progress), size * 1.65);
+      ctx.clip();
+      ctx.fillStyle = color;
+      ctx.fillText(text, x, y, maxWidth);
+      ctx.restore();
+      return [x + width * progress, y];
+    });
+  };
+  const labelLines = (rows, x, y, maxWidth, color = paper.ink) => {
+    if (!rows.length || maxWidth <= 0) return;
+    strokes.push(progress => {
+      ctx.save();
+      ctx.font = '600 17px ' + handwriting;
+      const widths = rows.map(row => Math.min(maxWidth, ctx.measureText(row).width));
+      const width = Math.max(...widths);
+      ctx.beginPath();
+      ctx.rect(x, y - 22, Math.max(1, (width + 2) * progress), rows.length * 21 + 2);
+      ctx.clip();
+      ctx.fillStyle = color;
+      rows.forEach((row, index) => ctx.fillText(row, x, y + index * 21, maxWidth));
+      ctx.restore();
+      return [x + width * progress, y + (rows.length - 1) * 21];
+    });
+  };
+
+  label(diagram.title, 28, 54, 504, paper.ink, 25, 700);
+  line(28, 67, 81, 67, pen.blue);
+  if (diagram.kind === 'sketch') {
+    for (const item of diagram.items) {
+      const { color, text } = item;
+      const x = 32 + item.x * 490;
+      const y = 101 + item.y * 180;
+      const toX = 32 + item.toX * 490;
+      const toY = 101 + item.toY * 180;
+      if (item.shape === 'text') label(text, x, y, 534 - x, pen[color]);
+      else if (item.shape === 'arrow') arrow(x, y, toX, toY, pen[color]);
+      else if (item.shape === 'line') line(x, y, toX, toY, pen[color]);
+      else shape(x, y, toX - x, toY - y, pen[color], item.shape === 'ellipse');
+    }
+  } else if (diagram.kind === 'pressure-depth') {
+    arrow(115, 110, 115, 253, paper.ink);
+    arrow(115, 253, 430, 253, paper.ink);
+    arrow(115, 110, 382, 250, pen.blue);
+    label(diagram.labels[0], 22, 180, 81);
+    label(diagram.labels[1], 120, 282, 250);
+    label(diagram.labels[2], 292, 151, 220, pen.blue);
+    label(diagram.labels[3], 292, 175, 220, pen.blue);
+  } else {
+    const gap = 28;
+    const width = (500 - gap * (diagram.labels.length - 1)) / diagram.labels.length;
+    const colors = [pen.blue, pen.cyan, pen.amber, pen.violet];
+    for (const [index, text] of diagram.labels.entries()) {
+      const x = 30 + index * (width + gap);
+      if (index) arrow(x - gap + 4, 179, x - 4, 179, paper.ink);
+      shape(x, 120, width, 118, colors[index]);
+      ctx.font = '600 17px ' + handwriting;
+      const rows = [];
+      let row = '';
+      for (const word of text.split(/\s+/)) {
+        const next = row ? row + ' ' + word : word;
+        if (row && ctx.measureText(next).width > width - 20) {
+          rows.push(row);
+          row = word;
+        } else row = next;
+      }
+      rows.push(row);
+      labelLines(rows, x + 10, 184 - (rows.length - 1) * 10, width - 20);
+    }
   }
+  return strokes;
 }
 
-function arrow(ctx, x, y, toX, toY, color) {
-  const angle = Math.atan2(toY - y, toX - x);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(toX, toY);
-  for (const wing of [-.65, .65]) {
-    ctx.moveTo(toX, toY);
-    ctx.lineTo(toX - 8 * Math.cos(angle + wing), toY - 8 * Math.sin(angle + wing));
-  }
-  ctx.stroke();
-}
 window.overlay.onMark(data => {
   mark.hidden = !data;
   flight?.cancel();

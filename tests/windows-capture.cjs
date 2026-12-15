@@ -15,13 +15,21 @@ Module._load = function (specifier, ...args) {
     getDisplayMatching: () => ({ bounds: { x: 0, y: 0, width: 3840, height: 2160 } }),
   } } : load.call(this, specifier, ...args);
 };
-const { getTarget, resolveWindowAnchor, takeCapture } = require('../dist/tutor/windows');
+const { getTarget, resolveWindowAnchor, takeCapture, watchHotkey } = require('../dist/tutor/windows');
 Module._load = load;
 
 const fixture = `
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class CaptureFixtureShell {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern IntPtr FindWindow(string className, string title);
+}
+'@
 $form = [Windows.Forms.Form]::new()
 $form.Text = 'Omni Tutor Capture Fixture'
 $form.StartPosition = [Windows.Forms.FormStartPosition]::Manual
@@ -80,6 +88,8 @@ $timer.add_Tick({
   }
 })
 $form.add_Shown({
+  $taskbar = [CaptureFixtureShell]::FindWindow('Shell_TrayWnd', $null)
+  [IO.File]::WriteAllText($env:OMNI_CAPTURE_READY + '.taskbar', $taskbar.ToInt64().ToString())
   [IO.File]::WriteAllText($env:OMNI_CAPTURE_READY,$form.Handle.ToInt64().ToString())
   $timer.Start()
 })
@@ -101,6 +111,10 @@ async function verify() {
       if (!handle) await wait(75);
     }
     assert.match(handle || '', /^\d+$/);
+    const taskbar = await fs.readFile(ready + '.taskbar', 'utf8');
+    assert.match(taskbar, /^[1-9]\d*$/);
+    assert.equal(await getTarget(AbortSignal.timeout(7000), taskbar), null, 'Taskbar cannot be an automatic study target');
+    console.log('PASS the native study-window selector rejected the Windows taskbar.');
     const target = await getTarget(AbortSignal.timeout(7000), handle);
     assert.equal(target?.handle, handle);
     assert.equal(target?.owner, child.pid);
@@ -151,7 +165,10 @@ async function verify() {
     assert.equal(active, true);
     await assert.rejects(resolve(labeled.labelId));
     await assert.rejects(takeCapture({ kind: 'window', target }, AbortSignal.timeout(11500),
-      { visibleRegion: covered }), error => /Drawing region is covered/.test(error.cause?.stderr));
+      { visibleRegion: covered }), error => {
+      assert.match(error.cause?.stderr ?? '', /Drawing region is covered/);
+      return true;
+    });
     await takeCapture({ kind: 'window', target }, AbortSignal.timeout(11500), { visibleRegion: uncovered });
     console.log('PASS Win32 rejected a covered annotation and allowed a visible section of the same window.');
     await assert.rejects(takeCapture({ kind: 'window', target: { ...target, owner: 1 } },
@@ -170,13 +187,20 @@ async function verify() {
     }
     console.log('PASS Windows captured the exact synthetic window (' + shot.size.width + ' × ' + shot.size.height +
       ') and rejected a mismatched process ID.');
+    let shortcutReady = false;
+    const stopWatching = watchHotkey({ availability: value => { shortcutReady = value; }, down: () => {}, up: () => {} });
+    try {
+      for (let attempt = 0; attempt < 60 && !shortcutReady; attempt++) await wait(50);
+      assert.equal(shortcutReady, true, 'Native shortcut monitor initialized');
+      console.log('PASS the Windows shortcut monitor initialized.');
+    } finally { stopWatching(); }
   } finally {
     const exited = new Promise(resolve => child.once('exit', resolve));
     if (child.exitCode === null && child.signalCode === null) {
       child.kill();
       await exited;
     }
-    await Promise.all(['', '.cover', '.covered', '.move', '.moved', '.sidebar', '.sidebar-done']
+    await Promise.all(['', '.cover', '.covered', '.move', '.moved', '.sidebar', '.sidebar-done', '.taskbar']
       .map(suffix => fs.unlink(ready + suffix).catch(() => {})));
     await fs.rmdir(directory);
   }

@@ -108,6 +108,65 @@ test('a standalone flowchart uses one low-effort structured ChatGPT request with
     return { text: JSON.stringify({ answer: 'Start by reading a value.', diagram }) };
   } });
   await connection.stream({ model: options.model, question: { role: 'user', content: 'Draw a flowchart of a loop' },
-    signal: new AbortController().signal, emit: text => events.push(text), flow: value => events.push(value) });
+    signal: new AbortController().signal, emit: text => events.push(text),
+    drawing: { kind: 'flow', useScreen: false, show: value => events.push(value) } });
   assert.deepEqual(events, [diagram, 'Start by reading a value.']);
+});
+
+test('a streamed drawing emits validated cumulative steps once and handles partial JSON', async () => {
+  const connection = new ChatGPTConnection(() => {});
+  connection.state = { status: 'connected', sharing: true };
+  const events = [];
+  const first = { diagram: { kind: 'flow', title: 'Loop', labels: ['Read', 'Check'] }, narration: 'Read the value.' };
+  const second = { diagram: { ...first.diagram, labels: ['Read', 'Check', 'Repeat'] }, narration: 'Repeat if needed.' };
+  const response = JSON.stringify({ steps: [first, second] });
+  connection.client = async () => ({ streamResponse(request) {
+    assert.equal(request.format.name, 'desktop_flowchart');
+    assert.deepEqual(request.format.schema.required, ['steps']);
+    assert.match(request.instructions, /complete cumulative diagram/);
+    const split = response.indexOf(',{"diagram"') + 1;
+    request.onDelta(response.slice(0, split));
+    assert.deepEqual(events, [[first.diagram, first.narration]]);
+    request.onDelta(response.slice(split));
+    return { text: response };
+  } });
+  await connection.stream({ model: options.model, question: { role: 'user', content: 'Draw a flowchart of a loop' },
+    signal: new AbortController().signal, emit: value => events.push(['answer', value]),
+    drawing: { kind: 'flow', useScreen: false, show: value => events.push(['legacy', value]),
+      step: (diagram, narration) => events.push([diagram, narration]) } });
+  assert.deepEqual(events, [[first.diagram, first.narration], [second.diagram, second.narration]]);
+});
+
+test('a step caller accepts the legacy final drawing response when no deltas arrive', async () => {
+  const connection = new ChatGPTConnection(() => {});
+  connection.state = { status: 'connected', sharing: true };
+  const events = [];
+  const diagram = { kind: 'flow', title: 'Loop', labels: ['Read', 'Check'] };
+  connection.client = async () => ({ streamResponse: async () => ({
+    text: JSON.stringify({ diagram, answer: 'Check the value.' }),
+  }) });
+  await connection.stream({ model: options.model, question: { role: 'user', content: 'Draw a flowchart of a loop' },
+    signal: new AbortController().signal, emit: value => events.push(['answer', value]),
+    drawing: { kind: 'flow', useScreen: false, show: value => events.push(['legacy', value]),
+      step: (visual, narration) => events.push([visual, narration]) } });
+  assert.deepEqual(events, [[diagram, 'Check the value.']]);
+});
+
+test('a grounded drawing sends the current screenshot and leaves the canvas empty if unreadable', async () => {
+  const connection = new ChatGPTConnection(() => {});
+  connection.state = { status: 'connected', sharing: true };
+  const events = [];
+  connection.client = async () => ({ streamResponse(request) {
+    assert.equal(request.attachment.jpeg, 'data:image/jpeg;base64,/9j/2Q==');
+    assert.equal(request.attachment.format.name, 'desktop_sketch');
+    assert.match(request.instructions, /Ground the drawing in the supplied current screenshot/);
+    assert.match(request.instructions, /return a null diagram/);
+    return { text: JSON.stringify({ diagram: null, answer: 'Could you zoom in on the code?' }) };
+  } });
+  const request = { model: options.model, question: { role: 'user', content: 'Sketch the code on my screen' },
+    signal: new AbortController().signal, emit: text => events.push(text),
+    drawing: { kind: 'sketch', useScreen: true, show: value => events.push(value) } };
+  await assert.rejects(connection.stream(request), /Capture the study window/);
+  await connection.stream({ ...request, screen: { jpeg: '/9j/2Q==', propose: mark => events.push(mark) } });
+  assert.deepEqual(events, ['Could you zoom in on the code?']);
 });

@@ -39,9 +39,14 @@
 
 ## Phase 4 · Visual tutoring
 
+- [x] Stream cumulative diagrams and pace the cursor with Kokoro clip durations.
+- [ ] Measure audible synchronization and interruption latency on physical devices.
+
 - [x] Validate frame-bound marks and reject uncertain, stale, or out-of-range geometry.
 - [x] Add exact-label Windows accessibility pointing and an animated, click-through blue pointer.
 - [x] Present guided steps during generation and draw either on the current page or on a temporary diagram canvas.
+- [x] Draw standalone and screen-grounded diagrams on a white desktop canvas with progressive strokes and Comic Sans labels.
+- [ ] Verify drawing accuracy with live Frontier across real study windows.
 - [ ] Measure real-model pointing precision on lecture slides, code, and circuit diagrams.
 - [ ] Add calibrated OCR/UI Automation, region capture, and math rendering.
 

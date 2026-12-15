@@ -41,6 +41,7 @@ export class DesktopOverlay {
   private anchorTracking?: AbortController;
   private cursorTimer?: NodeJS.Timeout;
   private marking = false;
+  private drawingToken?: symbol;
 
   private async window(display: Electron.Display): Promise<BrowserWindow> {
     const existing = this.windows.get(display.id);
@@ -107,9 +108,15 @@ export class DesktopOverlay {
     }, 33);
   }
 
-  private async drawingWindow(bounds: Bounds, current: () => boolean) {
+  async prepare(bounds: Bounds): Promise<void> {
+    await this.window(screen.getDisplayMatching(bounds));
+  }
+
+  private async drawingWindow(bounds: Bounds, current: () => boolean, continuing = false) {
+    if (!current()) return;
     const display = screen.getDisplayMatching(bounds);
-    this.clearMark();
+    if (!continuing || !this.drawingToken) this.clearMark();
+    else clearTimeout(this.markerTimer);
     const window = await this.window(display);
     if (window.isDestroyed() || !current()) return;
     this.marking = true;
@@ -121,7 +128,8 @@ export class DesktopOverlay {
   }
 
   async mark(bounds: Bounds, mark: Mark, reducedMotion: boolean, current: () => boolean, hold = 3200,
-    resolveAnchor?: (signal: AbortSignal) => Promise<{ bounds: Bounds; region: Bounds } | null>): Promise<void> {
+    resolveAnchor?: (signal: AbortSignal) => Promise<{ bounds: Bounds; region: Bounds } | null>,
+    playback?: Promise<void>): Promise<void> {
     const target = await this.drawingWindow(bounds, current);
     if (!target) return;
     const { display, window } = target;
@@ -138,7 +146,12 @@ export class DesktopOverlay {
       });
     };
     render(bounds, mark, true);
-    this.markerTimer = setTimeout(() => this.clearMark(), hold);
+    if (playback && resolveAnchor) {
+      const token = this.drawingToken = Symbol();
+      void playback.then(() => {
+        if (this.drawingToken === token) this.markerTimer = setTimeout(() => this.clearMark(), 1500);
+      });
+    } else this.markerTimer = setTimeout(() => this.clearMark(), hold);
     if (resolveAnchor) {
       const tracking = new AbortController();
       this.anchorTracking = tracking;
@@ -162,20 +175,27 @@ export class DesktopOverlay {
   }
 
   async illustrate(bounds: Bounds, region: Bounds, diagram: StudyDiagram, reducedMotion: boolean,
-    current: () => boolean): Promise<void> {
-    const target = await this.drawingWindow(bounds, current);
+    current: () => boolean, playback?: Promise<void>,
+    timing?: { startedAt: number; durationMs?: number; previousDiagram?: StudyDiagram }): Promise<void> {
+    const target = await this.drawingWindow(bounds, current, !!timing?.previousDiagram);
     if (!target) return;
     const { display, window } = target;
     window.webContents.send("tutor:diagram", {
-      diagram, reducedMotion,
+      diagram, reducedMotion, ...timing,
       x: bounds.x - display.bounds.x + bounds.width * region.x,
       y: bounds.y - display.bounds.y + bounds.height * region.y,
       width: bounds.width * region.width, height: bounds.height * region.height,
     });
-    this.markerTimer = setTimeout(() => this.clearMark(), 15_000);
+    const token = this.drawingToken = Symbol();
+    const expire = () => {
+      if (this.drawingToken === token) this.markerTimer = setTimeout(() => this.clearMark(), playback ? 5000 : 15_000);
+    };
+    if (playback) void playback.then(expire);
+    else expire();
   }
 
   clearMark(): void {
+    this.drawingToken = undefined;
     this.anchorTracking?.abort();
     this.anchorTracking = undefined;
     clearTimeout(this.markerTimer);
