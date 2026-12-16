@@ -48,7 +48,9 @@ if (handleInstaller()) {
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  warmListener();
   app.whenReady().then(start).catch(error => {
+    shutdownListener();
     console.error("Omni Tutor startup failed:", error);
     app.exit(1);
   });
@@ -1000,7 +1002,6 @@ function start(): void {
   });
   ensureNotch();
   warmSpeech(new AbortController().signal);
-  warmListener();
   void chatgpt.hydrate().then(async () => {
     if (settings.cloudConsent && chatgpt.state.status === "connected" && chatgpt.state.sharing) {
       await chatgpt.action("models");

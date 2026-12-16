@@ -10,9 +10,18 @@ export const hasZipformer = !!process.env.LOCALAPPDATA && existsSync(python) &&
 const zipformer = String.raw`import sys, base64, numpy as np, sherpa_onnx
 engine = sherpa_onnx.OnlineRecognizer.from_transducer(
     tokens="tokens.txt", encoder="encoder.onnx", decoder="decoder.onnx",
-    joiner="joiner.onnx", num_threads=2, sample_rate=16000)
+    joiner="joiner.onnx", model_type="zipformer2", num_threads=2, sample_rate=16000)
+# Run the first inference on a disposable silent stream before user audio.
+probe = engine.create_stream()
+probe.accept_waveform(16000, np.zeros(16000, dtype=np.float32))
+if engine.is_ready(probe):
+    engine.decode_stream(probe)
+del probe
 stream = engine.create_stream()
 for line in sys.stdin.buffer:
+    if line == b"!\n":
+        stream = engine.create_stream()
+        continue
     block = base64.b64decode(line)
     if block:
         stream.accept_waveform(16000, np.frombuffer(block, dtype="<i2").astype(np.float32) / 32768)
@@ -99,6 +108,7 @@ export function startListener(useZipformer = hasZipformer) {
   let sent = 0;
   let output = "";
   let failed = false;
+  let finishing = false;
   let resolve!: (result: string) => void;
   const result = new Promise<string>(done => { resolve = done; });
   const deadline = setTimeout(() => cancel(), 40_000);
@@ -128,7 +138,15 @@ export function startListener(useZipformer = hasZipformer) {
   child.once("close", closed);
   const send = (data: Buffer) => child.stdin.write(neural ? data.toString("base64") + "\n" : data);
   return {
-    cancel,
+    cancel() {
+      // Before finalization no reply can be outstanding. Discard only the
+      // active stream so the next press can reuse the loaded networks.
+      if (neural && !finishing && !failed && child === worker) {
+        failed = true;
+        child.stdin.write("!\n");
+        settle();
+      } else cancel();
+    },
     push(chunk: ArrayBuffer) {
       if (failed || !chunk.byteLength || chunk.byteLength % 2 || chunk.byteLength > 32000 ||
           sent + chunk.byteLength > 32000 * 31) return cancel();
@@ -136,6 +154,7 @@ export function startListener(useZipformer = hasZipformer) {
       send(Buffer.from(chunk));
     },
     async finish(pcm: ArrayBuffer, signal: AbortSignal) {
+      finishing = true;
       if (failed || signal.aborted || sent > pcm.byteLength) { cancel(); return ""; }
       signal.addEventListener("abort", cancel, { once: true });
       const timer = setTimeout(cancel, 5000);

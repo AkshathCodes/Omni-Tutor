@@ -51,6 +51,9 @@ async function verify() {
     assert.match(streamed, /test|tutor/i);
     console.log('PASS streaming release to transcript', Date.now() - released, 'ms:', streamed);
     if (hasZipformer) {
+      const cancelled = startListener();
+      for (let i = 0; i < count; i += 4096) cancelled.push(pcm.slice(i, i + 4096));
+      cancelled.cancel();
       const warm = startListener();
       for (let i = 0; i < count; i += 4096) {
         warm.push(pcm.slice(i, i + 4096));
