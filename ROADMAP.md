@@ -30,7 +30,9 @@
 - [x] Integrate the official ChatGPT DevKit for browser OAuth, protected storage, account
   controls, model discovery, and cancellable text/image streaming.
 - [x] Verify the ChatGPT transport and plan-limit behavior against synthetic responses.
-- [x] Verify optional local Whisper Tiny English transcription and Windows speech fallback.
+- [x] Stream microphone input to Windows speech recognition and verify with generated speech.
+- [x] Install and measure streaming Zipformer on synthetic English speech, including a warm turn.
+- [ ] Check live Luna availability and benchmark science vocabulary with a physical microphone.
 - [x] Capture the active window while the hotkey is held, transcribe on release, and route
   the approved screenshot and question to ChatGPT for an optional desktop mark.
 - [ ] Verify live account consent, inference, renewal, capture support, and disconnect.

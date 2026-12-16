@@ -278,6 +278,18 @@ function makeStrokes(ctx, diagram) {
       else if (item.shape === 'curved-arrow') arrow(x, y, toX, toY, pen[color], true);
       else if (item.shape === 'resistor' || item.shape === 'capacitor') component(item.shape, x, y, toX, toY, pen[color]);
       else if (item.shape === 'line') line(x, y, toX, toY, pen[color]);
+      else if (item.shape === 'wave') {
+        const path = new Path2D();
+        const points = Array.from({ length: 97 }, (_, i) => [
+          x + (toX - x) * i / 96, (y + toY) / 2 - (toY - y) / 2 * Math.sin(i * Math.PI / 48),
+        ]);
+        path.moveTo(...points[0]);
+        for (const point of points.slice(1)) path.lineTo(...point);
+        trace(path, points, pen[color], false);
+      }
+      else if (['cube', 'sphere', 'cylinder', 'cone', 'pyramid'].includes(item.shape)) {
+        strokes.push(solidStroke(ctx, item.shape, x, y, toX - x, toY - y, pen[color]));
+      }
       else shape(x, y, toX - x, toY - y, pen[color], item.shape === 'ellipse');
     }
   } else if (diagram.kind === 'pressure-depth') {

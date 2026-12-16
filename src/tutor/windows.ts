@@ -450,6 +450,8 @@ def play_audio():
             print("played " + key, flush=True)
         except Exception:
             print("failed " + key, flush=True)
+        finally:
+            del audio
 
 threading.Thread(target=play_audio, daemon=True).start()
 for line in sys.stdin.buffer:
@@ -465,19 +467,21 @@ for line in sys.stdin.buffer:
                 ready[key] = (buffer.getvalue(), samples.shape[0] * 1000 / rate)
         except Exception:
             ready.pop(key, None)
+        finally:
+            samples = None
     elif request["type"] == "play":
         item = ready.pop(key, None)
         if item:
             playback.put((key, *item))
+            del item
         else:
-            print("failed " + key, flush=True)`;
+            print("failed " + key, flush=True)
+    del request, line`;
 
 type SpeechItem = { id: string; text: string; slow: boolean; signal: AbortSignal; start?: (durationMs?: number, startedAtMs?: number) => void };
 type VoiceWorker = { prepare: (text: string, slow: boolean, signal: AbortSignal) => void; play: (text: string, slow: boolean, signal: AbortSignal, onStart?: (durationMs?: number, startedAtMs?: number) => void) => Promise<void>; discard: (signal: AbortSignal) => void; close: () => void };
 let voiceWorker: VoiceWorker | undefined;
-let voiceWorkerIdle: NodeJS.Timeout | undefined;
 const preparedSpeech: SpeechItem[] = [];
-const voiceWorkerIdleMs = 30_000;
 
 export function warmSpeech(signal: AbortSignal): void {
   if (signal.aborted || voiceWorker || !process.env.LOCALAPPDATA) return;
@@ -529,8 +533,6 @@ export function warmSpeech(signal: AbortSignal): void {
   };
   voiceWorker = { close, prepare: (text, slow, signal) => {
     if (closed || signal.aborted || preparedSpeech.length >= 1) return;
-    if (voiceWorkerIdle) clearTimeout(voiceWorkerIdle);
-    voiceWorkerIdle = undefined;
     const item = makeItem(text, slow, signal);
     preparedSpeech.push(item);
     enqueue(item);
@@ -545,8 +547,6 @@ export function warmSpeech(signal: AbortSignal): void {
   }, play: (text, slow, signal, onStart) => new Promise<void>((resolve, reject) => {
     if (closed || pending) { reject(Error("Kokoro playback is unavailable.")); return; }
     if (signal.aborted) { reject(signal.reason); return; }
-    if (voiceWorkerIdle) clearTimeout(voiceWorkerIdle);
-    voiceWorkerIdle = undefined;
     const item = preparedSpeech.find(candidate => candidate.text === text.trim() && candidate.slow === slow && candidate.signal === signal)
       ?? makeItem(text, slow, signal, onStart);
     item.start = onStart;
@@ -554,7 +554,7 @@ export function warmSpeech(signal: AbortSignal): void {
     if (preparedIndex === -1) enqueue(item);
     else preparedSpeech.splice(preparedIndex, 1);
     const timeout = setTimeout(close, 45_000);
-    const abort = () => close();
+    const abort = close;
     signal.addEventListener("abort", abort, { once: true });
     pending = { item, finish: error => {
       clearTimeout(timeout);
@@ -574,16 +574,12 @@ export function prepareSpeech(text: string, signal: AbortSignal, slow = false): 
 }
 
 export function closeSpeech(signal: AbortSignal): void {
-  if (voiceWorkerIdle) clearTimeout(voiceWorkerIdle);
-  voiceWorkerIdle = undefined;
-  if (signal.aborted) voiceWorker?.close();
-  else if (voiceWorker) {
-    voiceWorker.discard(signal);
-    voiceWorkerIdle = setTimeout(() => {
-      voiceWorkerIdle = undefined;
-      voiceWorker?.close();
-    }, voiceWorkerIdleMs);
-  }
+  voiceWorker?.discard(signal);
+}
+
+export function shutdownSpeech(): void {
+  preparedSpeech.splice(0, preparedSpeech.length);
+  voiceWorker?.close();
 }
 
 export async function speak(text: string, signal: AbortSignal, slow = false, onStart?: (durationMs?: number, startedAtMs?: number) => void): Promise<void> {

@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld("tutor", Object.freeze({
   nextStudy: () => ipcRenderer.invoke("tutor:next-study"),
   stop: () => ipcRenderer.invoke("tutor:stop"),
   microphone: (enabled: boolean) => ipcRenderer.invoke("tutor:microphone", enabled),
+  audioChunk: (audio: ArrayBuffer) => ipcRenderer.send("tutor:audio-chunk", audio),
   transcribe: (audio: ArrayBuffer) => ipcRenderer.invoke("tutor:transcribe", audio),
   session: (action: string, id?: string) => ipcRenderer.invoke("tutor:session", action, id),
   window: (action: string) => ipcRenderer.invoke("tutor:window", action),

@@ -36,6 +36,10 @@ The screen-question fixture checks that Frontier receives both a manually staged
 Run `tests/electron-voice-flow.cjs` with Windows Electron to check desktop drawings. It verifies that a screen-grounded sketch receives the selected screenshot, a missing capture skips the provider, and the white canvas appears with progressive strokes and Comic Sans labels. It also verifies that the Frontier adapter routes a spoken flowchart request into a desktop drawing with a mocked model response. A live GPT-6.1 Terra run generated and rendered a flowchart from a synthetic heap slide in about seven seconds. `node tests/windows-capture.cjs` verifies that the shortcut monitor initializes and that native capture rejects the taskbar as a study window. The physical Ctrl + Left Alt gesture still needs a manual check.
 ## Playback synchronization
 
+With Zipformer installed, the speech fixture runs two turns through one recognizer. It measures time after simulated release, excluding model startup during the recording. The Electron voice-flow fixture includes a synthetic five-solid projection. The model responses are fixtures, so live science diagram selection and accuracy need separate review.
+
+Run `node tests/windows-speech.cjs` with a Windows speech language installed to measure release-to-transcript latency on generated audio. Run `node_modules\.bin\electron.cmd tests/electron-streaming.cjs` to verify the fake microphone sends PCM before release, and that a mocked Luna turn receives only text. Set `OMNI_TIMINGS=1` to print local stage timings without prompts or audio. Mock provider timings do not measure network latency.
+
 Run `node_modules\.bin\electron.cmd tests/electron-voice-flow.cjs` after compiling.
 The synthetic test delays a renderer acknowledgment, checks that the next sentence waits,
 and interrupts a second turn. It also renders a two-resistor voltage divider.

@@ -1,13 +1,31 @@
 import { object } from "./contracts";
 
-export const sketchShapes = ["arrow", "line", "box", "ellipse", "text", "resistor", "capacitor", "curved-arrow"] as const;
+export const solids = ["cube", "sphere", "cylinder", "cone", "pyramid"] as const;
+export const sketchShapes = ["arrow", "line", "box", "ellipse", "text", "resistor", "capacitor", "curved-arrow", "wave", ...solids] as const;
 export const sketchColors = ["cyan", "blue", "amber", "violet", "white"] as const;
 type SketchItem = { shape: typeof sketchShapes[number]; color: typeof sketchColors[number];
   x: number; y: number; toX: number; toY: number; text: string };
 export type StudyDiagram = { kind: "flow" | "pressure-depth"; title: string; labels: string[] } |
   { kind: "sketch"; title: string; items: SketchItem[] };
 export type StudyStep = { title: string; explanation: string; narration: string; mark: unknown; diagram?: StudyDiagram };
-export type DrawingRequest = { kind: "flow" | "sketch"; useScreen: boolean };
+export type DrawingRequest = { kind: "flow" | "sketch"; useScreen: boolean; automatic?: boolean };
+
+// Use the same structured turn for classification and teaching. Unfamiliar
+// science topics can still get illustrations without a separate model call.
+export function teachingVisual(text: string, attached: boolean, hotkey = false): DrawingRequest | null {
+  if (/\b(?:text only|no (?:drawings?|diagrams?|visuals?)|without (?:a |any )?(?:diagram|drawing|visuals?)|just the answer|ascii|mermaid|plantuml|graphviz|do not draw|don't draw)\b/i.test(text)) return null;
+  const explicit = drawingRequest(text);
+  if (explicit) return explicit;
+  const spatial = /\b(?:3[- ]?d|three[- ]dimensional)\b/i.test(text);
+  const science = /\b(?:physics|chemistry|biology|astronomy|geology|thermodynamics|mechanics|pressure|energy|velocity|acceleration|momentum|gravity|gravitational|friction|buoyancy|forces?|torque|inertia|mass|entropy|temperature|heat|fields?|waves?|frequency|amplitude|optics|refraction|diffraction|photons?|electrons?|atoms?|molecules?|ions?|bonds?|reactions?|osmosis|diffusion|photosynthesis|mitosis|dna|cells?|orbits?|planets?|circuits?|voltage|resistance|resistors?|capacitance|capacitors?|inductors?|magnetic|electric|electromagnetic|vectors?|derivatives?|integrals?)\b/i.test(text);
+  if (/^(?:circle|point to|highlight|underline|locate|click|open|write|translate)\b/i.test(text)) return null;
+  if (!spatial && !science && !/\b(?:explain|teach|what is|what's|why|how (?:do|does|is|can)|describe|walk me through)\b/i.test(text)) return null;
+  const reference = /\b(?:this|that|these|those|here|screen|slide|figure|pictured|shown|visible|looking at|you see|above|below)\b/i.test(text);
+  const useScreen = reference || (attached && (!hotkey || (!spatial && !science)));
+  if (spatial || science) return { kind: "sketch", useScreen };
+  if (useScreen && (isStudyRequest(text) || /\b(?:screen|window|button|click|menu|icon|tab|toolbar)\b/i.test(text))) return null;
+  return { kind: "sketch", useScreen, automatic: true };
+}
 export type DrawingTurn = DrawingRequest & { show: (diagram: StudyDiagram) => void;
   step?: (diagram: StudyDiagram | null, narration: string) => void };
 export type DrawingStep = { diagram: StudyDiagram | null; narration: string };
@@ -56,7 +74,7 @@ export const studyDiagramSchema = { anyOf: [{ type: "null" }, labeledDiagramSche
 export function drawingSchema(request: DrawingRequest) {
   const diagram = request.kind === "flow" ? labeledDiagramSchema(["flow"]) : sketchDiagramSchema;
   return { type: "object", additionalProperties: false, required: ["diagram", "answer"],
-    properties: { diagram: request.useScreen ? { anyOf: [{ type: "null" }, diagram] } : diagram,
+    properties: { diagram: request.useScreen || request.automatic ? { anyOf: [{ type: "null" }, diagram] } : diagram,
       answer: { type: "string" } } } as const;
 }
 
@@ -65,7 +83,7 @@ export function drawingStepsSchema(request: DrawingRequest) {
   return { type: "object", additionalProperties: false, required: ["steps"], properties: {
     steps: { type: "array", minItems: 1, maxItems: 6, items: { type: "object", additionalProperties: false,
       required: ["diagram", "narration"], properties: {
-        diagram: request.useScreen ? { anyOf: [{ type: "null" }, diagram] } : diagram,
+        diagram: request.useScreen || request.automatic ? { anyOf: [{ type: "null" }, diagram] } : diagram,
         narration: { type: "string" },
       } } },
   } } as const;
@@ -77,7 +95,7 @@ export function readDrawingSteps(value: unknown, request: DrawingRequest): Drawi
   return steps.map(value => {
     const { diagram, narration } = object(value);
     const visual = readDiagram(diagram);
-    if ((visual?.kind !== request.kind && !(diagram === null && request.useScreen)) ||
+    if ((visual?.kind !== request.kind && !(diagram === null && (request.useScreen || request.automatic))) ||
         typeof narration !== "string" || !narration.trim() || narration.length > 550) {
       throw Error("The model did not return a usable drawing step.");
     }
@@ -133,19 +151,24 @@ export class DrawingStream {
   }
 }
 
+export const visualGuide = " Choose the smallest visual that explains the mechanism. Use cube, sphere, cone, cylinder or pyramid for 3D solids inside opposite corners. Use wave for one sinusoidal cycle in a bounding rectangle. Keep labels outside shapes with room to the right. " +
+  "Examples: pressure → surface and several perpendicular impact arrows, not just weight. Mechanics → isolate one body, arrows from it for each actual force. Waves → wave, midline and amplitude arrow. Optics → interface, normal and bent ray. Circuits → connected terminals and labeled nodes. Chemistry → spheres for atoms with lines for bonds, preserve molecular geometry. Biology → membrane with directional transport arrows. Astronomy → central sphere, orbit ellipse and tangent velocity. Calculus → axes, curve and a tangent when meaningful. Geometry → shaded solid with dimension lines. Avoid invented numbers. Label schematic views as such when scale matters.";
+
 export function drawingInstructions(request: DrawingRequest, streaming = false): string {
   const geometry = request.kind === "flow"
     ? " Create a flowchart with two to four ordered node labels, at most 36 characters per label."
     : " Draw a sketch with up to twelve items in pen order. Use normalized x/y and toX/toY in the range 0 to 1. " +
       "For boxes and ellipses, give the top-left and bottom-right corners. Text uses x/y as its baseline. " +
       "Use resistor and capacitor endpoints for circuit terminals, lines for wires, and curved-arrow for feedback. " +
-      "Use short text labels, at most 32 characters. On other items use empty text.";
+      "Use short text labels, at most 32 characters. On other items use empty text." + visualGuide;
   return (streaming
     ? " Return a steps array with one to three entries by default, and up to six only when needed. Each entry must " +
       "include a complete cumulative diagram containing all drawing content so far, plus one short natural spoken " +
       "cue for that step. Preserve every prior label or shape exactly and in the same order, and keep the same title " +
       "in every diagram. Do not repeat prior narration or include a separate final answer. Use a short title." + geometry
     : " Create one diagram for Omni's desktop canvas. Use a short title." + geometry) +
+    (request.automatic ? " Illustrate every scientific concept, including unfamiliar ones. For non-science questions return one null diagram and answer naturally in narration." : "") +
+    " Prefer one cue for a definition, two for a mechanism, more only for a necessary derivation or requested walkthrough. Keep each cue under 25 spoken words." +
     (request.useScreen
       ? " Ground the drawing in the supplied current screenshot. First identify the actual on-screen subject. " +
         "Use its visible words, objects, or code to label the drawing. If the relevant details are unreadable " +
@@ -160,7 +183,7 @@ export function drawingInstructions(request: DrawingRequest, streaming = false):
 export function readDrawingAnswer(value: unknown, request: DrawingRequest): { diagram: StudyDiagram | null; answer: string } {
   const { diagram, answer } = object(value);
   const visual = readDiagram(diagram);
-  if ((visual?.kind !== request.kind && !(diagram === null && request.useScreen)) ||
+  if ((visual?.kind !== request.kind && !(diagram === null && (request.useScreen || request.automatic))) ||
       typeof answer !== "string" || !answer.trim() || answer.length > 1400) {
     throw Error("The model did not return a usable desktop drawing.");
   }
@@ -204,7 +227,8 @@ function readDiagram(value: unknown): StudyDiagram | undefined {
     const unit = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 1;
     if (!validShape || !validColor || !unit(x) || !unit(y) || !unit(toX) || !unit(toY) ||
         typeof text !== "string" || text.length > 32) return;
-    if ((shape === "box" || shape === "ellipse") && (toX <= x || toY <= y)) return;
+    if ((shape === "box" || shape === "ellipse" || shape === "wave" || solids.some(s => s === shape)) &&
+        (toX <= x || toY <= y)) return;
     if ((shape === "resistor" || shape === "capacitor" || shape === "curved-arrow") && x === toX && y === toY) return;
     sketch.push({ shape: validShape, color: validColor, x, y, toX, toY, text });
   }

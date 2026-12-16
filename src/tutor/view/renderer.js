@@ -120,6 +120,9 @@ function renderSessions() {
 function renderOverview() {
   const first = state.messages.find(message => message.role === 'user');
   const busy = state.status !== 'ready';
+  const now = new Date();
+  text($('greeting'), now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening');
+  text($('today'), now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }));
   text($('notch-summary'), first ? first.content.slice(0, 88) :
     'Ask about a diagram, an equation, or a line of code.');
   $('notch-start').firstChild.textContent = first ? 'Resume tutoring ' : 'Ask the tutor ';
@@ -202,6 +205,7 @@ function apply(next) {
   if (audio?.hotkey && !next.hotkeyHeld && !audio.released) {
     audio.released = true;
     if (audio.recorder?.state === 'recording') audio.recorder.stop();
+    else if (audio.streaming) stopStreaming(audio);
     else if (!audio.recorder) cancelMic();
   }
   text($('provider-indicator'), providerName);
@@ -234,7 +238,7 @@ function apply(next) {
   for (const id of ['provider', 'route', 'theme']) set(id, 'value', settings[id]);
   for (const id of ['speak', 'remember', 'reducedMotion', 'cloudConsent', 'backgroundConsent']) set(id, 'checked', settings[id]);
   text($('settings-hotkey'), next.shortcutAvailable ? 'Hold Ctrl + Left Alt' : 'Shortcut unavailable');
-  text($('voice-engine'), next.whisperAvailable ? 'Whisper Tiny · English, on device' : 'Windows speech · on device');
+  text($('voice-engine'), next.voiceEngine);
   modelOptions();
 
   const transcriptKey = JSON.stringify(next.messages);
@@ -418,7 +422,15 @@ function release(recording) {
   clearTimeout(recording.timer);
   cancelAnimationFrame(recording.animation);
   recording.stream?.getTracks().forEach(track => track.stop());
+  recording.processor?.disconnect();
+  recording.source?.disconnect();
   void recording.context?.close().catch(() => {});
+}
+function stopStreaming(recording) {
+  if (recording.stopped) return;
+  recording.stopped = true;
+  recording.processor?.disconnect();
+  void stopped(recording);
 }
 function cancelMic() {
   const recording = audio;
@@ -434,19 +446,26 @@ async function stopped(recording) {
   if (audio !== recording || recording.cancelled) return;
   recording.processing = true;
   try {
-    const blob = new Blob(recording.chunks, { type: recording.recorder.mimeType });
-    const decoder = new AudioContext();
-    let decoded;
-    try { decoded = await decoder.decodeAudioData(await blob.arrayBuffer()); }
-    finally { await decoder.close(); }
-    const offline = new OfflineAudioContext(1, Math.max(1, Math.min(30, decoded.duration) * 16000 | 0), 16000);
-    const source = offline.createBufferSource();
-    source.buffer = decoded;
-    source.connect(offline.destination);
-    source.start();
-    const mono = (await offline.startRendering()).getChannelData(0);
-    const pcm = new Int16Array(mono.length);
-    for (let i = 0; i < mono.length; i++) pcm[i] = Math.max(-1, Math.min(1, mono[i])) * 32767;
+    let pcm;
+    if (recording.streaming) {
+      pcm = new Int16Array(recording.pcmLength);
+      let offset = 0;
+      for (const chunk of recording.pcmChunks) { pcm.set(chunk, offset); offset += chunk.length; }
+    } else {
+      const blob = new Blob(recording.chunks, { type: recording.recorder.mimeType });
+      const decoder = new AudioContext();
+      let decoded;
+      try { decoded = await decoder.decodeAudioData(await blob.arrayBuffer()); }
+      finally { await decoder.close(); }
+      const offline = new OfflineAudioContext(1, Math.max(1, Math.min(30, decoded.duration) * 16000 | 0), 16000);
+      const source = offline.createBufferSource();
+      source.buffer = decoded;
+      source.connect(offline.destination);
+      source.start();
+      const mono = (await offline.startRendering()).getChannelData(0);
+      pcm = new Int16Array(mono.length);
+      for (let i = 0; i < mono.length; i++) pcm[i] = Math.max(-1, Math.min(1, mono[i])) * 32767;
+    }
     if (audio !== recording || recording.cancelled) return;
     const words = await bridge.transcribe(pcm.buffer);
     if (words && !recording.cancelled) {
@@ -481,6 +500,7 @@ $('record').addEventListener('click', () => {
     if (!audio.hotkey) audio.recorder.stop();
     return;
   }
+  if (audio?.streaming && !audio.hotkey) { stopStreaming(audio); return; }
   void startMic(false);
 });
 async function startMic(hotkey) {
@@ -502,19 +522,39 @@ async function startMic(hotkey) {
       return;
     }
     recording.stream = stream;
-    recording.recorder = new MediaRecorder(stream);
-    recording.recorder.addEventListener('dataavailable', event => {
-      if (event.data.size) recording.chunks.push(event.data);
-    });
-    recording.recorder.addEventListener('stop', () => void stopped(recording), { once: true });
-    recording.recorder.addEventListener('error', cancelMic, { once: true });
-    recording.recorder.start();
+    if (state.streamingAvailable) {
+      recording.streaming = true;
+      recording.pcmChunks = [];
+      recording.pcmLength = 0;
+      recording.context = new AudioContext({ sampleRate: 16000 });
+      recording.source = recording.context.createMediaStreamSource(stream);
+      recording.processor = recording.context.createScriptProcessor(2048, 1, 1);
+      recording.processor.onaudioprocess = event => {
+        if (recording.stopped || recording.cancelled || audio !== recording) return;
+        const samples = event.inputBuffer.getChannelData(0);
+        const chunk = Int16Array.from(samples, value => Math.max(-1, Math.min(1, value)) * 32767);
+        recording.pcmChunks.push(chunk);
+        recording.pcmLength += chunk.length;
+        bridge.audioChunk(chunk.buffer);
+      };
+      recording.source.connect(recording.processor);
+      recording.processor.connect(recording.context.destination);
+    } else {
+      recording.recorder = new MediaRecorder(stream);
+      recording.recorder.addEventListener('dataavailable', event => {
+        if (event.data.size) recording.chunks.push(event.data);
+      });
+      recording.recorder.addEventListener('stop', () => void stopped(recording), { once: true });
+      recording.recorder.addEventListener('error', cancelMic, { once: true });
+      recording.recorder.start();
+    }
     recording.timer = setTimeout(() => {
       if (hotkey && !recording.released) cancelMic();
-      else if (recording.recorder.state === 'recording') recording.recorder.stop();
+      else if (recording.recorder?.state === 'recording') recording.recorder.stop();
+      else if (recording.streaming) stopStreaming(recording);
     }, 30000);
     if (!state.settings.reducedMotion && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      recording.context = new AudioContext();
+      recording.context ??= new AudioContext();
       recording.analyser = recording.context.createAnalyser();
       recording.context.createMediaStreamSource(stream).connect(recording.analyser);
       animateAudio(recording);

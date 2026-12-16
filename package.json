@@ -10,7 +10,7 @@
     "build": "npm run compile && electron-forge make",
     "package": "npm run compile && electron-forge package",
     "make": "npm run build",
-    "test": "npm run compile && node --test tests/tutor-contract.test.cjs tests/chatgpt-adapter.test.mjs tests/notch.test.cjs tests/privacy-routing.test.cjs tests/intent.test.cjs",
+    "test": "npm run compile && node --test tests/tutor-contract.test.cjs tests/chatgpt-adapter.test.mjs tests/notch.test.cjs tests/privacy-routing.test.cjs tests/intent.test.cjs tests/routing.test.cjs",
     "typecheck": "tsc -p vendor/siwc-local && tsc --noEmit",
     "audit:privacy": "node scripts/audit-public.cjs"
   },

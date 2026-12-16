@@ -39,6 +39,27 @@ async function verify() {
     const count = bytes.readUInt32LE(offset + 4);
     const pcm = Uint8Array.from(bytes.subarray(offset + 8, offset + 8 + count)).buffer;
     console.log('PASS Windows synthesis generated ' + count + ' PCM bytes');
+    const { startListener, hasZipformer } = require('../dist/tutor/listener');
+    console.log('Streaming engine:', hasZipformer ? 'Zipformer' : 'Windows');
+    const listener = startListener();
+    for (let i = 0; i + 6400 < count; i += 6400) {
+      listener.push(pcm.slice(i, i + 6400));
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    const released = Date.now();
+    const streamed = await listener.finish(pcm, AbortSignal.timeout(6000));
+    assert.match(streamed, /test|tutor/i);
+    console.log('PASS streaming release to transcript', Date.now() - released, 'ms:', streamed);
+    if (hasZipformer) {
+      const warm = startListener();
+      for (let i = 0; i < count; i += 4096) {
+        warm.push(pcm.slice(i, i + 4096));
+        await new Promise(resolve => setTimeout(resolve, 128));
+      }
+      const end = Date.now();
+      assert.equal(await warm.finish(pcm, AbortSignal.timeout(6000)), streamed);
+      console.log('PASS warm Zipformer release to transcript', Date.now() - end, 'ms');
+    }
     const words = await transcribe(pcm, AbortSignal.timeout(35000));
     assert.match(words, /test|tutor/i);
     console.log('PASS real local Windows recognizer:', words);
@@ -58,12 +79,13 @@ async function verify() {
       console.log('PASS silence and a canceled turn bypass Whisper.');
     }
   } finally {
+    require('../dist/tutor/listener').shutdownListener();
     await fs.unlink(wave).catch(() => {});
     await fs.rmdir(directory);
   }
 }
 
 verify().catch(error => {
-  console.error(error.stderr?.trim() || error.message);
+  console.error(error.stderr?.toString().trim() || error.message);
   process.exitCode = 1;
 });

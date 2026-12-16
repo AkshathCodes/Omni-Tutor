@@ -44,7 +44,7 @@ let beginDrawingSpeech;
 let finishDrawingSpeech;
 windows.speak = async (text, _signal, _slow, onStart) => {
   spoken.push(text);
-  if (onStart && !beginDrawingSpeech) {
+  if (onStart && !beginDrawingSpeech && text.startsWith('Read the voltage')) {
     await new Promise(resolve => { beginDrawingSpeech = () => { onStart(15000); resolve(); }; });
     await new Promise(resolve => { finishDrawingSpeech = resolve; });
   } else onStart?.();
@@ -76,6 +76,15 @@ let finishAnswer;
 let requests = 0;
 require('../dist/tutor/providers').streamOllama = async request => {
   requests++;
+  if (request.messages.at(-1).content === 'Explain 3D solids') {
+    assert.equal(request.drawing.kind, 'sketch');
+    const items = ['cube', 'sphere', 'cylinder', 'cone', 'pyramid'].flatMap((shape, i) => [
+      { shape, x: i*.2, y: .04, toX: i*.2 + .18, toY: .72, color: ['blue','cyan','violet','amber','blue'][i], text: '' },
+      { shape: 'text', x: i*.2 + .02, y: .85, toX: 0, toY: 0, color: 'white', text: shape },
+    ]);
+    request.drawing.step({ kind: 'sketch', title: 'Solids and their surfaces', items }, 'Compare the curved and flat surfaces.');
+    return;
+  }
   assert.equal(request.image, request.drawing?.useScreen ? jpeg : undefined);
   if (request.drawing) {
     assert.equal(request.drawing.kind, request.drawing.useScreen ? 'sketch' : 'flow');
@@ -117,7 +126,7 @@ app.whenReady().then(async () => {
   const workspace = await until(() => find('#workspace'));
   const evaluate = script => workspace.webContents.executeJavaScript(script);
   await until(() => evaluate('Boolean(window.tutor)'));
-  const pending = evaluate('window.tutor.ask("How do I compare voltages?")');
+  const pending = evaluate('window.tutor.ask("Compare the readings in words, text only.")');
   await until(() => spoken.length);
   assert.deepEqual(spoken, ['Use the same units.']);
   assert.equal(await evaluate('window.tutor.state().then(state => state.messages.at(-1).role)'), 'user');
@@ -188,6 +197,11 @@ app.whenReady().then(async () => {
   assert.match(await overlay.webContents.executeJavaScript('[...window.fixtureFonts].join(" ")'), /Comic Sans MS/);
   assert.equal(overlay.isVisible(), true);
   assert.equal(requests, 3);
+  await evaluate('window.tutor.ask("Explain 3D solids")');
+  const solids = await sample();
+  assert.match(solids.label, /cube. sphere. cylinder. cone. pyramid/);
+  if (process.env.OMNI_TEST_OUTPUT) fs.writeFileSync(path.join(process.env.OMNI_TEST_OUTPUT, 'omni-solids.png'),
+    Buffer.from(solids.image.split(',')[1], 'base64'));
   await evaluate(`window.tutor.settings({ route: 'frontier', cloudConsent: true, backgroundConsent: true,
     chatgptModel: 'gpt-6.1-terra' })`);
   await evaluate(`window.tutor.capture({kind: 'display', displayId: ${screen.getPrimaryDisplay().id}})`);

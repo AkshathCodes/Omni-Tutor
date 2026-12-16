@@ -9,8 +9,10 @@ import { listModels, sampleFrame, streamDemo, streamOllama } from "./providers";
 import { cleanSettings, loadData, saveData, type Session } from "./store";
 import { notchBounds } from "./notch";
 import { ChatGPTConnection } from "./chatgpt";
-import { closeSpeech, findWhisper, getTarget, prepareSpeech, resolveWindowAnchor, takeCapture, speak, transcribe, warmSpeech, watchHotkey, type Capture, type ScreenTarget, type WindowIdentity } from "./windows";
-import { drawingRequest, isStudyRequest, presentStudy, StudyFeed, type DrawingTurn, type StudyDiagram } from "./study";
+import { closeSpeech, shutdownSpeech, getTarget, prepareSpeech, resolveWindowAnchor, takeCapture, speak, transcribe, warmSpeech, watchHotkey, type Capture, type ScreenTarget, type WindowIdentity } from "./windows";
+import { startListener, hasZipformer, warmListener, shutdownListener } from "./listener";
+import { chooseFrontierModel, isQuickQuestion } from "./routing";
+import { drawingRequest, teachingVisual, isStudyRequest, presentStudy, StudyFeed, type DrawingTurn, type StudyDiagram } from "./study";
 import { NarrationBuffer, narrationText } from "./narration";
 
 const name = "Omni Tutor";
@@ -53,8 +55,17 @@ if (handleInstaller()) {
 }
 
 function start(): void {
+  // Developer timing only. Never log prompts, transcripts, identities or media.
+  const timing = (stage: string, since: number) => {
+    if (process.env.OMNI_TIMINGS === "1") console.info("[Omni]", stage, Date.now() - since, "ms");
+  };
+  let releasedAt = 0;
   const filename = path.join(app.getPath("userData"), "tutor.json");
-  const whisper = findWhisper(path.join(app.getPath("userData"), "voice"));
+  let listener: ReturnType<typeof startListener> | undefined;
+  function cancelListener() {
+    listener?.cancel();
+    listener = undefined;
+  }
   const historyCipher = {
     decrypt: (value: string) => safeStorage.decryptString(Buffer.from(value, "base64")),
     encrypt: (value: string) => safeStorage.encryptString(value).toString("base64"),
@@ -104,7 +115,8 @@ function start(): void {
     microphone, mark, shortcutAvailable, hasTarget: !!target, notchOpen, notchCompanion, panelOpening,
     hotkeyOwner: hotkeyTurn?.owner, hotkeyHeld: hotkeyTurn?.held,
     study: studyProgress,
-    whisperAvailable: !!whisper,
+    streamingAvailable: process.platform === "win32",
+    voiceEngine: hasZipformer ? "Zipformer · English, on device" : "Windows speech · streaming on device",
     recent: recent.map(item => ({ id: item.id, created: item.created, title:
       item.messages.find(message => message.role === "user")?.content.slice(0, 90) ?? "Study session" })),
     capture: capture ? {
@@ -123,6 +135,7 @@ function start(): void {
     }
   }
   function stop(): void {
+    cancelListener();
     if (hotkeyTurn) clear();
     generation?.abort();
     speechRecognition?.controller.abort();
@@ -136,6 +149,7 @@ function start(): void {
     canvasRevision++;
     capturing?.abort();
     if (hotkeyTurn) {
+      cancelListener();
       clearTimeout(hotkeyTimeout);
       if (microphone === hotkeyTurn.owner) microphone = null;
       if (speechRecognition?.owner === hotkeyTurn.owner) speechRecognition.controller.abort();
@@ -159,7 +173,7 @@ function start(): void {
           frame: false, focusable: false, resizable: false, movable: false, hasShadow: false,
           maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true }
         : { width: 1240, height: 810, minWidth: 810, minHeight: 650,
-          backgroundColor: settings.theme === "light" ? "#f6f5f0" : "#111522" }),
+          backgroundColor: settings.theme === "light" ? "#f4f4f6" : "#060607" }),
       show: false, autoHideMenuBar: true,
       webPreferences: secureWindowOptions("preload"),
     });
@@ -281,6 +295,7 @@ function start(): void {
     if (!hotkeyTurn?.held) return;
     clearTimeout(hotkeyTimeout);
     hotkeyTurn.held = false;
+    releasedAt = Date.now();
     notify();
   }
 
@@ -354,6 +369,7 @@ function start(): void {
     notchDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id;
     const window = ensureNotch();
     hotkeyTurn = { owner: window.webContents.id, held: true };
+    releasedAt = 0;
     notchOpen = false;
     positionNotch();
     window.setFocusable(false);
@@ -371,7 +387,9 @@ function start(): void {
         return;
       }
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(16000)]);
+      const captureStart = Date.now();
       const frame = await takeCapture(source, signal);
+      timing("capture", captureStart);
       if (!controller.signal.aborted) rememberCapture(frame);
     } catch {
       if (!controller.signal.aborted) error = "Windows could not capture a study window. Focus it and hold Ctrl + Left Alt again.";
@@ -531,8 +549,16 @@ function start(): void {
     }
   });
 
+  ipcMain.on("tutor:audio-chunk", (event, input) => {
+    if (microphone !== event.sender.id || event.senderFrame !== event.sender.mainFrame ||
+        !windows().some(window => window.webContents === event.sender) ||
+        !(input instanceof ArrayBuffer) || !input.byteLength || input.byteLength > 32000 || input.byteLength % 2) return;
+    listener ??= startListener();
+    listener.push(input);
+  });
   handle("microphone", (event, enabled) => {
     if (enabled === false && microphone === event.sender.id) {
+      cancelListener();
       microphone = null;
       if (status === "listening") status = capturing ? "capturing" : "ready";
       notify();
@@ -550,6 +576,7 @@ function start(): void {
     microphone = null;
     if (!(input instanceof ArrayBuffer) || input.byteLength < 1600 ||
         input.byteLength > 32_000 * 31 || input.byteLength % 2) {
+      cancelListener();
       status = capturing ? "capturing" : "ready";
       error = "Record a spoken question before transcribing.";
       notify();
@@ -557,10 +584,16 @@ function start(): void {
     }
     const controller = new AbortController();
     speechRecognition = { controller, owner: event.sender.id };
+    const transcriptionStart = Date.now();
     status = "transcribing";
     notify();
     try {
-      const text = await transcribe(input, controller.signal, whisper);
+      const active = listener;
+      listener = undefined;
+      const streamed = await active?.finish(input, controller.signal);
+      controller.signal.throwIfAborted();
+      const text = streamed || await transcribe(input, controller.signal);
+      timing(streamed ? "stream finalization" : "batch transcription", transcriptionStart);
       if (!text) error = "No speech detected. Try again or type your question.";
       return text.slice(0, 4000);
     } catch {
@@ -603,9 +636,10 @@ function start(): void {
     const turnSettings = settings;
     const owner = BrowserWindow.fromWebContents(event.sender);
     const question = input.trim();
-    const drawingIntent = drawingRequest(question);
     let attached = attachmentAvailable && capture && Date.now() - capture.capturedAt < 120_000 ? capture : null;
-    if (hotkey && drawingIntent && !drawingIntent.useScreen) {
+    const drawingIntent = provider === "demo" || isQuickQuestion(question) ? drawingRequest(question)
+      : teachingVisual(question, !!attached, !!hotkey);
+    if (hotkey && (drawingIntent ? !drawingIntent.useScreen : !wantsCurrentScreen(question) && isQuickQuestion(question))) {
       attached = null;
       attachmentAvailable = false;
     }
@@ -726,6 +760,14 @@ function start(): void {
       void overlay.prepare(display.workArea).catch(() => {});
     }
     const currentTurn = () => generation === controller && !signal.aborted;
+    const requestStart = Date.now();
+    const turnStart = hotkey && releasedAt ? releasedAt : requestStart;
+    let firstAudio = true;
+    let firstResponse = true;
+    function receivedResponse() {
+      if (firstResponse) timing("first response", requestStart);
+      firstResponse = false;
+    }
     const revision = canvasRevision;
     let annotationReady: Promise<void> | undefined;
     async function present(text: string, diagram?: StudyDiagram): Promise<void> {
@@ -745,7 +787,17 @@ function start(): void {
       if (narrate && text.trim()) {
         status = "speaking";
         notify();
-        try { await speak(text, signal, false, diagram ? start : undefined); }
+        const speechStart = Date.now();
+        try {
+          await speak(text, signal, false, (duration, timestamp) => {
+            if (firstAudio) {
+              firstAudio = false;
+              timing("first speech synthesis", speechStart);
+              timing("turn to playback", turnStart);
+            }
+            start(duration, timestamp);
+          });
+        }
         catch { if (currentTurn()) error = "Windows speech playback was unavailable."; }
       }
       start();
@@ -774,6 +826,7 @@ function start(): void {
       });
     }
     function append(text: string): void {
+      receivedResponse();
       signal.throwIfAborted();
       if (draft.length + text.length > 30_000) throw Error("The response exceeded the session size limit.");
       if (status === "thinking") { status = "responding"; notify(); }
@@ -808,9 +861,10 @@ function start(): void {
     try {
       if (provider === "demo") await streamDemo(turn);
       else if (provider === "chatgpt" && cloudQuestion) {
-        const streaming = chatgpt.stream({ model: turnSettings.chatgptModel, question: cloudQuestion, signal, emit, drawing: desktopDrawing,
+        const model = chooseFrontierModel(turnSettings.chatgptModel, chatgpt.models, question, !!screenFrame || !!drawingIntent);
+        const streaming = chatgpt.stream({ model, question: cloudQuestion, signal, emit, drawing: desktopDrawing,
           ...(screenFrame ? { screen: { jpeg: screenFrame.jpeg, size: screenFrame.size,
-            onStudyStep: guide ? step => guide.push(step) : undefined, propose: value => {
+            onStudyStep: guide ? step => { receivedResponse(); guide.push(step); } : undefined, propose: value => {
             proposals.current = validateAnnotation({ ...object(value), frameId: screenFrame.id },
               screenFrame, screenFrame.capturedAt);
             if (proposals.current && currentTurn() && capture === screenFrame) {
@@ -935,6 +989,8 @@ function start(): void {
   app.on("window-all-closed", () => {});
   app.on("will-quit", () => {
     quitting = true;
+    shutdownSpeech();
+    shutdownListener();
     if (chatgpt.state.status === "connecting") void chatgpt.action("cancel").catch(() => {});
     capturing?.abort();
     stop();
@@ -943,6 +999,8 @@ function start(): void {
     stopHotkey();
   });
   ensureNotch();
+  warmSpeech(new AbortController().signal);
+  warmListener();
   void chatgpt.hydrate().then(async () => {
     if (settings.cloudConsent && chatgpt.state.status === "connected" && chatgpt.state.sharing) {
       await chatgpt.action("models");
